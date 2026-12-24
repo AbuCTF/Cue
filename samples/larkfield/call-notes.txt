@@ -1,0 +1,7 @@
+notes before the Brightwell call, tues
+
+- customer count is 141 now, two signed last week + one in october
+- they will ask about SAP. we have a ready-made SAP connector, and Oracle NetSuite. nothing for Infor yet
+- onboarding: typical site is live in six weeks
+- tom can join for the technical part
+- do NOT promise the mobile app date

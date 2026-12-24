@@ -1,0 +1,11 @@
+Below are facts from one person's documents, one per line, with the place where each one stands. A first check says that they can't all be right. Look again: can they all be true at the same time?
+
+They clash if they give different values for the same thing at the same time. A fact without a date, or with a word like now, is about today: two of those with different values clash, even if one explains how the number changed. If a total is smaller than one of its parts, they clash.
+
+They can both be true, for example:
+- One is about a part of the other: 40 desks in all, and 12 desks in the attic.
+- They are about two different times that are written there: 35 desks in 2025, and 40 desks in 2026, up from 35 in 2025. If the second one said "up from 32 in 2025", they would clash.
+- They measure two different things, even if the names are similar: gross pay and net pay, or the number of desks and the number of people.
+- They say the same, but one is rounded.
+
+If you are not sure, they clash. Answer with one word: BOTH if they can all be true, CLASH if they can't.

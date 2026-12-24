@@ -1,0 +1,9 @@
+/.tools/
+/target/
+/models/
+/data/
+*.env
+/gen/
+/Cue.exe
+/WebView2Loader.dll
+/.claude/settings.local.json

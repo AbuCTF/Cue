@@ -1,0 +1,42 @@
+# On every push: does Cue build on a clean Windows, and do the unit tests pass? The checks in the real app need a screen, sound and a key,
+# so they run on a developer's own PC. No secrets are used here.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true # only the newest commit counts
+
+env:
+  RUST: 1.100.1 # the same as in .tools
+  CARGO_TERM_COLOR: never
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      # The msvc target, because the linker for the other one is in .tools, which isn't in git.
+      - run: rustup toolchain install "$RUST-x86_64-pc-windows-msvc" --profile minimal --component clippy && rustup default "$RUST-x86_64-pc-windows-msvc"
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: windows-${{ env.RUST }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: windows-${{ env.RUST }}-
+      - run: cargo test --locked
+      - if: ${{ !cancelled() }}
+        run: cargo clippy --locked

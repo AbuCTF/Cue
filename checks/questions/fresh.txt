@@ -1,0 +1,37 @@
+# Written before any prompt change and never used to change one. If this file is used for tuning, write a new one.
+logo_churn | What share of customers do you lose
+logo_churn | Do many of them quit on you
+nrr | Once somebody's in, do they end up spending more with you
+nrr | What's your net dollar retention
+runway | How long does the money last
+net_burn | What's the monthly spend net of revenue
+cash_on_hand | How much cash are you sitting on
+arr_sep_2026 | Give me the topline number
+arr_sep_2025 | And what was it a year ago in September
+top_five_customers/34% | How much of it comes from your five biggest
+cac/13 months | How long before a new customer pays for itself
+gross_margin_sep_2026 | What do you keep of every dollar after hosting and support
+raised_to_date | How much have you taken in from investors all together
+headcount | How many of you are engineers
+founded | Who started the company
+customers | How many warehouses, sorry, how many companies are paying you right now
+last_major_outage | When did you last fall over
+service_credit | What do we get if you miss the uptime number
+uptime_commitment | What will you put in the contract for availability
+data_location/Frankfurt | We're German, so the data can't leave Europe
+encryption_at_rest | Is the stuff on disc scrambled
+sso_plans | My people won't remember another password. Do you do Octa
+pen_test_latest/pen_test_cadence/October 2026/six months | Has anybody tried to break in on purpose
+iso27001_status | Do you hold the ISO certificate
+severity_one_response/30 minutes | If we're dead at three in the morning, who picks up
+pilot | Is there a way to try it in one building
+business_plan_price | What's this going to run me per site
+NONE | How much equity are you giving up in this round
+NONE | Do you have anyone in the cold storage business using it
+NONE | Can your software drive our conveyor belts
+NONE | What's the salary of your head of sales
+NONE | Is there a mobile app for drivers
+NONE | Which cloud provider are you on
+SKIP | Oh, can you see my screen now
+SKIP | We closed a pretty big deal ourselves on Friday, so everyone's in a good mood
+SKIP | I'll have to drop off five minutes early today

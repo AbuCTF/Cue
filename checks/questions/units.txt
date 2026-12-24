@@ -1,0 +1,24 @@
+# Numbers with something attached to them: k, m, +, a limit, a bracket for a loss. The answer has to bring all of it along, or it says something else.
+# Before 0.1.20, 66 of 72 answers about a real report had lost the m or the k: "461 active members" for 461k.
+# These questions are about an invented company. Read its facts first, into data/test:
+#   CUE_DATA=1 scripts/run.sh facts checks/questions/units.md
+#   CUE_DATA=1 scripts/run.sh ask checks/questions/units.txt
+# "=461k" means that the answer itself has to show 461k. A "/" stands between two forms that are both right.
+=461k | How many boat owners use it?
+=375k | And how many was it in 2025?
+=50+ | How many harbours do you work with?
+=$25 | What does a harbour pay you?
+=under 200ms | How fast does the app answer?
+=€12.5m | How much did you raise in your last round?
+=about 18 months | How long does your cash last?
+=£1.2 mn | What did you spend on marketing?
+=ess than 1% | How often does a harbour cancel a booking?
+=2.5pp | How did your gross margin move?
+=ore than 65,000 | How many safety checks did you do?
+=30GB | How much storage does a harbour get?
+=£85m–£90m | What bookings do you expect next year?
+=-4% | What happened to the refund rate?
+=£69.7m/=£69.7 million | What was your net revenue this year?
+=£65.7m/=£65.7 million | And the net revenue in 2025?
+=(2.5)/=2.5m/=2.5 million | Are you profitable, what's the operating result?
+=£28.4m/=£28.4 million | How much does the marinas division bring in?

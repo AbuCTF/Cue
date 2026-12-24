@@ -1,0 +1,24 @@
+# What was said before >> what they say now. The first must not pull the answer away from the second, but a follow-up needs it.
+logo_churn | What happens to you if your biggest customer walks away tomorrow >> People stick around, or do you see folks canceling
+logo_churn | Bit worried you're leaning on one or two big accounts. Is that fair >> Do people stick around, or do you see folks canceling
+logo_churn | Bit worried you're leaning on one or two big accounts. Is that fair >> Do they stay with you, or do they leave
+logo_churn | If you didn't raise another penny, when would the lights go off >> People stick around, or do you see folks canceling
+logo_churn | Do existing accounts grow over time >> And how many quit
+nrr | How many customers do you lose >> And the ones who stay, do they spend more
+runway | Where's revenue at today >> How long does the money last
+gross_margin_sep_2026 | Who put money in last time >> What do your margins look like
+arr_sep_2025 | Where's revenue at today >> And a year earlier
+gross_margin_sep_2025 | What do your margins look like >> And the September before that
+largest_customer | How big is the team these days >> Are you leaning too hard on one big account
+uptime_measured/99.9% | Do you encrypt everything >> How often is the thing actually up
+service_credit | How often is the thing actually up >> And if you miss that, what do we get
+restore_time/backup_retention/backup_frequency | Where does the data live >> And if somebody wipes it
+30 minutes | We'd put this in three buildings >> If we're dead at three in the morning, who picks up
+pilot | What's this going to run me per site >> Could we try one first
+volume_discounts | What's this going to run me per site >> And if we did thirty of them
+iso27001_status | Are you SOC 2 audited >> And the ISO one
+NONE | How big is the team these days >> And how many are you hiring next year
+NONE | Who put money in last time >> What valuation was that at
+NONE | Can we take our data with us >> Does it work on the handheld scanners we already own
+SKIP | How big is the team these days >> Great, sounds good
+SKIP | What do your margins look like >> Sorry, one second, someone's at the door

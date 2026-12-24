@@ -1,0 +1,29 @@
+# Facts that are easy to mix up, each asked several ways.
+logo_churn | People stick around, or do you see folks canceling
+logo_churn | People stick around, or do you see folks canceling?
+logo_churn | Do people stick around, or do you see folks canceling
+logo_churn | Are customers leaving you
+logo_churn | Do they stay, or do they cancel after a year
+logo_churn | How many cancellations are you seeing
+logo_churn | Is anybody dropping you
+logo_churn | What's the attrition like on the customer side
+nrr | Do accounts get bigger after they sign
+nrr | Are the customers you have buying more over time
+nrr | If you signed nobody new, would revenue still go up
+nrr | What does expansion look like in your base
+uptime_commitment | What availability do you promise on paper
+uptime_commitment | What's the SLA
+uptime_measured | And what have you really hit this past year
+uptime_measured | How reliable has it been in practice
+backup_frequency | How often do you take a copy of the data
+backup_retention | How far back can you go with those backups
+restore_time | How quickly could you bring it all back
+net_burn | What do you burn
+net_burn | How much are you losing a month
+runway | How many months have you got
+cash_on_hand | What's in the account right now
+largest_customer | What if your number one client goes
+top_five_customers/34% | How concentrated is the revenue at the top
+severity_one_response/30 minutes | How fast do you react when it's an emergency
+other_support_response | And for the small stuff, how long do we wait
+arr_sep_2026 | What are you doing in recurring revenue

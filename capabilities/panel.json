@@ -1,0 +1,1 @@
+{ "identifier": "panel", "windows": ["panel", "menu"], "permissions": ["core:event:allow-listen"] }

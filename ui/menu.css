@@ -1,0 +1,12 @@
+/* The same black, type and corners as the panel. */
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { background: transparent; overflow: hidden; cursor: default; user-select: none; }
+main { width: 268px; padding: 8px; background: #000; color: #f6f6f4; border-radius: 16px; font: 15px/21px "Hanken Grotesk", "Segoe UI Variable Text", "Segoe UI", sans-serif; }
+p { padding: 9px 12px 11px; color: #b4babb; }
+b { display: block; font-size: 17px; font-weight: 500; color: #f6f6f4; }
+#moved:not([hidden]) { display: block; color: #ff9f8c; }
+button { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 40px; padding: 0 12px; border: 0; border-radius: 9px; background: transparent; color: inherit; font: inherit; text-align: left; }
+button[hidden] { display: none; }
+button:hover, button:focus-visible { background: #26292b; outline: 0; }
+button :is(span, kbd) { font-family: inherit; color: #a3a9aa; font-size: 13px; }
+hr { border: 0; border-top: 1px solid #26292b; margin: 6px 12px; }

@@ -1,0 +1,71 @@
+# The 70 lines of the first PC test, without punctuation. Ones whose fact is not in the deck or the security answers expect NONE.
+arr_sep_2026 | so where's the top line at these days, like on a subscription basis
+arr_sep_2025 | and twelve months back what did that number look like
+gross_margin_sep_2026 | okay and after your hosting costs and so on what do you keep out of every dollar
+net_burn | um how fast are you going through money right now
+runway | if you didn't raise another penny when would the lights go off
+customers | roughly how many companies are paying you today
+largest_customer/top_five | I'm a bit worried you're leaning on one or two big accounts, is that fair
+logo_churn | do people stick around or do you see folks cancelling
+nrr | once someone signs up does the account tend to expand
+cac/cac_payback | what do you spend on sales and marketing to land a new logo
+headcount | how many of you are there and how many actually write code
+founded | how long have you guys been around
+series_a/raised_to_date | who's backing you at the moment
+uptime_commitment | what number are you willing to put in writing on availability
+uptime_measured | forget the contract, in reality how often has it been up this past year
+service_credit | and if you go down in the middle of our peak season do we get anything back
+last_major_outage | tell me about the last time things broke badly
+severity_one_response | if something blows up at three in the morning who picks up the phone and how quickly
+soc2_audit | our infosec people will ask whether you've been audited
+iso27001_status | and the twenty seven thousand and one, do you have that one yet
+pen_test_frequency/pen_test_latest | does anybody from outside try to hack you on a regular basis
+encryption_at_rest/encryption_in_transit | can someone at your data centre just read our stuff
+data_regions | our legal team is going to want everything to stay in Europe, is that doable
+backup_frequency/restore_time/backup_retention | say somebody wipes a table by accident, how much would we lose and how long to get it back
+data_export_window | if we walk away in two years what happens to everything we've put in there
+sso_plans | we don't want people juggling yet another password
+business_plan_price | ballpark, what are we looking at per site
+volume_discounts | we've got about thirty five locations so I'd hope that brings the number down
+pilot | could we dip a toe in first before rolling this out everywhere
+NONE | if we signed in January when would the first building be up and running
+NONE | how locked in are we once we sign
+NONE | our finance team is slow, how long do we have to settle a bill
+NONE | our developers will want to pull data out programmatically, any caps on that
+NONE | we run everything on NetSuite, is that going to be a headache
+NONE | the wifi in our Doncaster shed is terrible, does the whole thing just stop
+NONE | we just bought a load of Honeywell guns, do those go in the bin
+NONE | we do close to a million picks a day, does that scare you
+NONE | what kind of improvement have others seen on mis-picks
+NONE | what's coming next year that we should know about
+NONE | we're also talking to Stockline, why shouldn't we just go with them
+NONE | what's your diversity split across the leadership team
+NONE | do you have cyber insurance and what's the cover limit
+NONE | are you profitable in Germany specifically
+NONE | how many patents do you hold
+NONE | what valuation did you raise at
+NONE | do you support Workday for payroll
+NONE | what's your carbon footprint per shipment
+NONE | who is your data protection officer
+NONE | what's the average salary of your engineers
+NONE | have you ever been sued by a customer
+NONE | what's the win rate against Stockline
+NONE | do you have a office in Singapore
+NONE | is there a HIPAA agreement we can sign
+NONE | what was revenue in the first quarter of 2024
+NONE | how many support staff speak Polish
+NONE | what's the maximum file size for an import
+NONE | what do you expect ARR to be in 2028
+NONE | do you offer a perpetual licence we can host ourselves
+NONE | what percentage of the company do the founders own
+NONE | what's your NPS score
+SKIP | yeah that makes sense thanks for walking us through it
+SKIP | can everyone see my screen okay
+SKIP | sorry I was on mute
+SKIP | let's give Priya two more minutes to join
+SKIP | great so I think we're aligned on that
+SKIP | I'll send over the notes after this
+SKIP | we had a really good quarter on our side as well
+SKIP | let me just grab a coffee quickly
+SKIP | right so moving on to the next slide
+SKIP | the weather up here has been awful this week

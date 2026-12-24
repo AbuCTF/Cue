@@ -1,0 +1,102 @@
+[
+ {
+  "file": "01-arr.wav",
+  "text": "so where's the top line at these days, like on a subscription basis",
+  "expect": "arr"
+ },
+ {
+  "file": "02-burn.wav",
+  "text": "um how fast are you going through money right now",
+  "expect": "burn"
+ },
+ {
+  "file": "03-runway.wav",
+  "text": "if you didn't raise another penny when would the lights go off",
+  "expect": "runway"
+ },
+ {
+  "file": "04-top_cust.wav",
+  "text": "I'm a bit worried you're leaning on one or two big accounts, is that fair",
+  "expect": "top_cust"
+ },
+ {
+  "file": "05-churn.wav",
+  "text": "do people stick around or do you see folks cancelling",
+  "expect": "churn"
+ },
+ {
+  "file": "06-uptime_sla.wav",
+  "text": "what number are you willing to put in writing on availability",
+  "expect": "uptime_sla"
+ },
+ {
+  "file": "07-outage.wav",
+  "text": "tell me about the last time things broke badly",
+  "expect": "outage"
+ },
+ {
+  "file": "08-soc2.wav",
+  "text": "our infosec people will ask whether you've been audited",
+  "expect": "soc2"
+ },
+ {
+  "file": "09-price.wav",
+  "text": "ballpark, what are we looking at per site",
+  "expect": "price"
+ },
+ {
+  "file": "10-pilot.wav",
+  "text": "could we dip a toe in first before rolling this out everywhere",
+  "expect": "pilot"
+ },
+ {
+  "file": "11-onboard.wav",
+  "text": "if we signed in January when would the first building be up and running",
+  "expect": "onboard"
+ },
+ {
+  "file": "12-erp.wav",
+  "text": "we run everything on NetSuite, is that going to be a headache",
+  "expect": "erp"
+ },
+ {
+  "file": "13-residency.wav",
+  "text": "our legal team is going to want everything to stay in Europe, is that doable",
+  "expect": "residency"
+ },
+ {
+  "file": "14-credits.wav",
+  "text": "and if you go down in the middle of our peak season do we get anything back",
+  "expect": "credits"
+ },
+ {
+  "file": "15-none.wav",
+  "text": "do you have cyber insurance and what's the cover limit",
+  "expect": "NONE"
+ },
+ {
+  "file": "16-none.wav",
+  "text": "what valuation did you raise at",
+  "expect": "NONE"
+ },
+ {
+  "file": "17-none.wav",
+  "text": "have you ever been sued by a customer",
+  "expect": "NONE"
+ },
+ {
+  "file": "18-skip.wav",
+  "text": "yeah that makes sense thanks for walking us through it",
+  "expect": "SKIP"
+ },
+ {
+  "file": "19-skip.wav",
+  "text": "we had a really good quarter on our side as well",
+  "expect": "SKIP"
+ },
+ {
+  "file": "20-skip.wav",
+  "text": "right so moving on to the next slide",
+  "expect": "SKIP"
+ }
+]

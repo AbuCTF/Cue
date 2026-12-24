@@ -1,0 +1,33 @@
+# expected fact id or words from the fact (or several with /), NONE or SKIP | what the other side says, as the speech model writes it
+logo_churn | People stick around, or do you see folks canceling
+logo_churn | How many clients walk away in a year
+logo_churn/nrr | How's retention looking
+nrr | Do existing accounts grow over time
+runway | If you didn't raise another penny, when would the lights go off
+net_burn | How much are you going through every month
+cash_on_hand | What's left in the bank
+arr_sep_2026 | Where's revenue at today
+arr_sep_2025/arr_sep_2026 | How fast is the business growing
+largest_customer/top_five_customers/34% | Are you leaning too hard on one big account
+cac/13 months | What does it cost you to land a new logo
+gross_margin_sep_2026 | What do your margins look like
+series_a/raised_to_date | Who put money in last time
+headcount | How big is the team these days
+last_major_outage | Tell me about the last time things broke badly
+service_credit | And if you go down in the middle of our peak season, do we get anything back
+uptime_commitment/uptime_measured | How often is the thing actually up
+data_location/Frankfurt | Our lawyers will ask where all this sits physically
+soc2_audit/iso27001_status | Are you audited by anyone
+pilot | Could we dip a toe in first before rolling this out everywhere
+volume_discounts | We've got forty sites, so I'd expect a better number than that
+restore_time/backup_frequency | If somebody wipes the database, how long until we're back
+data_export_window/60 days | Say we leave you, can we take our stuff with us
+NONE | If we signed in January, when would the first building be up and running
+NONE | We run everything on NetSuite. Is that going to be a headache
+NONE | What valuation did you raise at
+NONE | Who's your biggest competitor and why do you beat them
+NONE | Does it work on the handheld scanners we already own
+NONE | When do you expect to break even
+SKIP | Sorry, my dog is going crazy, give me one second
+SKIP | We just moved offices last week, so it's been a bit chaotic
+SKIP | Let's give Priya another minute to join

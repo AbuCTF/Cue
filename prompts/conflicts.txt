@@ -1,0 +1,8 @@
+Below are facts taken from one person's documents, one per line. Find facts that can't both be right: the same thing, measured the same way at the same time, with different values.
+
+Values with two different dates written in the facts are not a conflict. A fact without a date, or with a word like now, is about today: two of those with different values are a conflict, even if one explains how the number changed. A target and a measured result are not a conflict. A total and one of its parts are not a conflict. Two measures with similar names are not a conflict, for example gross pay and net pay. The same value, rounded in one place and exact in the other, is not a conflict.
+
+For each conflict write one line: the ids, separated by a space, then | and what they disagree on, in at most six plain words that fit after "Your files disagree on", without any number. For example, for two invented facts:
+desks office_desks | how many desks there are
+
+If there are none, write NONE. Write nothing else.

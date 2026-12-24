@@ -1,0 +1,505 @@
+//! The call itself: sound in, views out. Knows nothing about windows, keys on the keyboard or how it looks.
+
+use crate::facts::{Reply, Sheet};
+use crate::model::{Model, NO_CONNECTION};
+use crate::sound::{Gate, Now};
+use crate::speech::{RATE, Speech};
+use serde_json::{Value, json};
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
+
+const ANSWER: &str = include_str!("../prompts/answer.txt");
+const LONGER: &str = include_str!("../prompts/longer.txt");
+
+const PAUSE: f32 = 0.24; // seconds of quiet before a draft is asked for
+const HOLD: f32 = 0.6; // quiet before an answer may appear, so a short pause doesn't trigger it
+const OVER: f32 = 1.2; // quiet that ends what they were saying
+const STILL: f32 = 0.9; // no new words for this long counts as a pause too, for calls with noise or music
+const FAINT: f32 = 0.006; // loudness below this is quiet
+const STAY: Duration = Duration::from_secs(25);
+const GLANCE: Duration = Duration::from_secs(6); // for notes such as Paused
+pub const BRIEF: Duration = Duration::from_secs(3); // for the line after a second start
+const TRIES: u32 = 8;
+
+pub const KEYS: [(&str, &str); 3] = [("Answer, or more", "Ctrl Alt Home"), ("Where was I", "Ctrl Alt Enter"), ("Hide or show", "Ctrl Alt End")];
+
+/// Cue was started a second time, at this moment. It doesn't wait behind the sound that has piled up, so it has a channel of its own.
+pub struct Opened {
+    pub at: Instant,
+    pub paused: bool,
+}
+
+/// Turns sound into words.
+pub trait Ears {
+    fn hear(&mut self, sound: &[f32]) -> String;
+    fn reset(&mut self);
+}
+
+impl Ears for Speech {
+    fn hear(&mut self, sound: &[f32]) -> String {
+        Speech::hear(self, sound)
+    }
+
+    fn reset(&mut self) {
+        Speech::reset(self);
+    }
+}
+
+pub enum Event {
+    /// With the stretch it was recorded in.
+    Sound(u32, Vec<f32>),
+    Drafted { id: u64, reply: Result<String, String> },
+    Longer { id: u64, reply: Result<String, String> },
+    /// Answer, and again for more.
+    More,
+    /// Where was I.
+    Back,
+    /// The gate has changed: paused, listening again, or back to the setup screens. Only wakes the loop, which looks at the gate itself.
+    Turned,
+    /// The sound can't be recorded, or can again.
+    Deaf(bool),
+    Keys,
+}
+
+struct Draft {
+    id: u64,
+    said: String,
+    reply: Option<Result<String, String>>,
+    shown: bool,
+    forced: bool,
+}
+
+struct Answer {
+    id: u64,
+    line: String,
+    source: String,
+    points: Vec<(String, String)>,
+    at: usize,
+}
+
+#[derive(PartialEq, Clone, Copy, Debug)]
+enum Screen {
+    Rest,
+    Ask,
+    Answer,
+    More,
+    Note,
+    Brief,
+    Other,
+}
+
+pub struct Live<F: FnMut(Value), E: Ears = Speech> {
+    sheet: Sheet,
+    answer_prompt: Arc<str>,
+    longer_prompt: Arc<str>,
+    model: Arc<Model>,
+    runtime: tokio::runtime::Handle,
+    tx: mpsc::Sender<Event>,
+    show: F,
+    gate: Arc<Gate>,
+    stretch: u32, // the one that everything here belongs to
+    speech: E,
+    text: String,
+    before: String,
+    quiet: f32,
+    still: f32,
+    next_id: u64,
+    tries: u32,
+    draft: Option<Draft>,
+    waiting: Option<Draft>, // they finished, but the answer is still on its way
+    answer: Option<Answer>,
+    wants_more: bool,
+    screen: Screen,
+    since: Instant,
+}
+
+impl<F: FnMut(Value), E: Ears> Live<F, E> {
+    pub fn new(sheet: Sheet, model: Arc<Model>, speech: E, gate: (Arc<Gate>, u32), runtime: tokio::runtime::Handle, tx: mpsc::Sender<Event>, show: F) -> Self {
+        Self {
+            answer_prompt: format!("{ANSWER}{}", sheet.text).into(),
+            longer_prompt: format!("{LONGER}{}", sheet.text).into(),
+            sheet, model, runtime, tx, show, speech, gate: gate.0, stretch: gate.1,
+            text: String::new(), before: String::new(), quiet: 0.0, still: 0.0, tries: 0,
+            next_id: u64::from(gate.1) << 32, // a late reply from an earlier call never fits a question of this one
+            draft: None, waiting: None, answer: None, wants_more: false,
+            screen: Screen::Rest, since: Instant::now(),
+        }
+    }
+
+    /// Runs until the person goes back to setup, and hands back the listener for the next time.
+    pub fn run(mut self, rx: &mpsc::Receiver<Event>, opened: &mpsc::Receiver<Opened>) -> Option<E> {
+        loop {
+            let event = rx.recv_timeout(Duration::from_millis(200));
+            // Before every single event, so a pause never waits behind sound that has piled up.
+            let now = self.gate.stretch();
+            if now != self.stretch {
+                self.stretch = now;
+                self.forget();
+                match Gate::during(now) {
+                    Now::Off => return Some(self.speech),
+                    Now::On => self.put(Screen::Rest, json!({ "state": "rest" })), // always, because "paused" may be up from before this loop
+                    Now::Paused => self.put(Screen::Note, json!({ "state": "paused" })),
+                }
+            }
+            match event {
+                Ok(event) => self.take(event),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+            }
+            while let Ok(Opened { at, paused }) = opened.try_recv() {
+                if let Some((screen, state)) = already_open(self.screen, at.elapsed(), paused) {
+                    self.put(screen, json!({ "state": state }));
+                }
+            }
+            let stay = match self.screen {
+                Screen::Rest => continue,
+                Screen::Note => GLANCE,
+                Screen::Brief => BRIEF,
+                Screen::More => STAY * 3,
+                _ => STAY,
+            };
+            if self.since.elapsed() > stay {
+                self.rest();
+            }
+        }
+    }
+
+    /// Nothing that was heard so far goes on into the next stretch, not even as what was said before.
+    fn forget(&mut self) {
+        self.text.clear();
+        self.before.clear();
+        (self.quiet, self.still) = (0.0, 0.0);
+        (self.draft, self.waiting) = (None, None);
+        self.speech.reset();
+    }
+
+    fn put(&mut self, screen: Screen, view: Value) {
+        (self.screen, self.since) = (screen, Instant::now());
+        (self.show)(view);
+    }
+
+    fn rest(&mut self) {
+        if self.screen != Screen::Rest {
+            self.put(Screen::Rest, json!({ "state": "rest" }));
+        }
+    }
+
+    pub fn take(&mut self, event: Event) {
+        match event {
+            Event::Sound(stretch, sound) if stretch == self.stretch => self.sound(&sound),
+            Event::Sound(..) | Event::Turned => {}
+            Event::Drafted { id, reply } => {
+                if let Some(d) = self.draft.as_mut().filter(|d| d.id == id) {
+                    d.reply = Some(reply);
+                    self.present();
+                } else if let Some(d) = self.waiting.take_if(|d| d.id == id) {
+                    self.show_reply(id, &d.said, reply);
+                }
+            }
+            Event::Longer { id, reply } => {
+                let points = reply.map(|r| self.sheet.read_points(&r)).unwrap_or_default();
+                if let Some(a) = self.answer.as_mut().filter(|a| a.id == id) {
+                    a.points = points;
+                    if std::mem::take(&mut self.wants_more) && self.screen == Screen::Answer {
+                        self.show_points();
+                    }
+                }
+            }
+            Event::More => self.more(),
+            Event::Back => self.back(),
+            // One from before a pause must not cover it. If the sound is still missing afterwards, it is reported again.
+            Event::Deaf(true) if Gate::during(self.stretch) == Now::On => self.put(Screen::Other, json!({ "state": "nosound" })),
+            Event::Deaf(_) => {}
+            Event::Keys => {
+                let keys: Vec<Value> = KEYS.iter().map(|(does, keys)| json!({ "does": does, "keys": keys })).collect();
+                self.put(Screen::Other, json!({ "state": "keys", "keys": keys }));
+            }
+        }
+    }
+
+    fn sound(&mut self, sound: &[f32]) {
+        let seconds = sound.len() as f32 / RATE as f32;
+        let loud = (sound.iter().map(|x| x * x).sum::<f32>() / sound.len().max(1) as f32).sqrt();
+        self.quiet = if loud < FAINT { self.quiet + seconds } else { 0.0 };
+        let text = self.speech.hear(sound);
+        if self.gate.stretch() != self.stretch {
+            return; // paused while this was worked through
+        }
+        self.still = if text == self.text { self.still + seconds } else { 0.0 };
+        self.text = text;
+
+        if !self.text.is_empty() {
+            if (self.quiet >= PAUSE || self.still >= STILL) && self.draft.as_ref().is_none_or(|d| d.said != self.text) {
+                self.ask(self.text.clone(), false);
+                if self.text.ends_with('?') && self.screen != Screen::More {
+                    self.put(Screen::Ask, json!({ "state": "ask", "question": last_question(&self.text) }));
+                }
+            }
+            self.present();
+            let done = self.draft.as_ref().is_some_and(|d| d.shown);
+            let long = self.text.split_whitespace().count() > 80 && self.still >= PAUSE;
+            let over = self.quiet >= OVER || self.still >= OVER + STILL;
+            let asked = self.draft.as_ref().is_some_and(|d| d.said == self.text);
+            if over && asked || self.quiet >= 8.0 || long && done {
+                self.waiting = self.draft.take().filter(|d| !d.shown).or(self.waiting.take());
+                self.before = tail(&self.text, 300);
+                self.text.clear();
+                self.speech.reset();
+            }
+        }
+    }
+
+    fn ask(&mut self, said: String, forced: bool) {
+        self.tries = 0;
+        self.ask_in(Duration::ZERO, said, forced);
+    }
+
+    fn ask_in(&mut self, delay: Duration, said: String, forced: bool) {
+        self.next_id += 1;
+        let id = self.next_id;
+        if crate::test_switch("CUE_HEARD").is_some() {
+            eprintln!("         heard: {said} (before: {})", self.before);
+        }
+        let mut user = question(if self.before == said { "" } else { &self.before }, &said);
+        if forced {
+            user += "\n(The person you help asked for an answer to this, so don't reply with SKIP.)";
+        }
+        self.draft = Some(Draft { id, said, reply: None, shown: false, forced });
+        let (model, tx, system, gate, stretch) = (self.model.clone(), self.tx.clone(), self.answer_prompt.clone(), self.gate.clone(), self.stretch);
+        self.runtime.spawn(async move {
+            tokio::time::sleep(delay).await;
+            if gate.stretch() != stretch {
+                return; // paused meanwhile, so it isn't sent any more
+            }
+            let reply = model.ask_fast(system, user, 120).await;
+            let _ = tx.send(Event::Drafted { id, reply });
+        });
+    }
+
+    /// Shows the draft once it is ready and they have really stopped talking.
+    fn present(&mut self) {
+        let paused = self.quiet >= HOLD || self.still >= STILL;
+        let Some(d) = self.draft.as_mut().filter(|d| !d.shown && d.reply.is_some() && (d.forced || paused && d.said == self.text)) else { return };
+        d.shown = true;
+        let (id, said, reply) = (d.id, d.said.clone(), d.reply.clone().unwrap());
+        self.waiting = None; // this one is newer
+        self.show_reply(id, &said, reply);
+    }
+
+    fn show_reply(&mut self, id: u64, said: &str, reply: Result<String, String>) {
+        let reply = match reply {
+            Ok(r) => self.sheet.read(&r),
+            Err(e) if e == NO_CONNECTION => {
+                self.put(Screen::Other, json!({ "state": "offline" }));
+                return self.again(said);
+            }
+            Err(e) => return self.put(Screen::Other, json!({ "state": "problem", "line": e })),
+        };
+        match reply {
+            Reply::Skip if self.screen == Screen::Ask => self.rest(),
+            Reply::Skip => {}
+            Reply::None { line } => self.put(Screen::Other, json!({ "state": "unknown", "line": line })),
+            Reply::Answer { line, source, .. } => {
+                self.wants_more = false;
+                self.put(Screen::Answer, json!({ "state": "answer", "line": line, "source": source }));
+                self.answer = Some(Answer { id, line, source, points: vec![], at: 0 });
+                let (model, tx, system, gate, stretch) = (self.model.clone(), self.tx.clone(), self.longer_prompt.clone(), self.gate.clone(), self.stretch);
+                let user = if self.before.is_empty() || self.before == said { format!("They asked: {said}") } else { format!("Said before: {}\nThey asked: {said}", self.before) };
+                self.runtime.spawn(async move {
+                    if gate.stretch() != stretch {
+                        return;
+                    }
+                    let reply = model.ask(&system, &user, 300).await;
+                    let _ = tx.send(Event::Longer { id, reply });
+                });
+            }
+        }
+    }
+
+    /// Asks the same question again in a moment, unless a newer one comes first.
+    fn again(&mut self, said: &str) {
+        self.tries += 1;
+        if self.tries > TRIES {
+            return;
+        }
+        let newer = self.draft.take();
+        self.ask_in(Duration::from_secs(2), said.to_string(), false);
+        self.waiting = std::mem::replace(&mut self.draft, newer);
+    }
+
+    fn show_points(&mut self) {
+        let Some(a) = &self.answer else { return };
+        let points: Vec<Value> = a.points.iter().map(|(text, source)| json!({ "text": text, "source": source })).collect();
+        let at = a.at;
+        self.put(Screen::More, json!({ "state": "more", "points": points, "at": at }));
+    }
+
+    fn more(&mut self) {
+        match self.screen {
+            Screen::More => {
+                if let Some(a) = &mut self.answer {
+                    a.at = (a.at + 1).min(a.points.len().saturating_sub(1));
+                }
+                self.show_points();
+            }
+            Screen::Answer if self.answer.as_ref().is_some_and(|a| !a.points.is_empty()) => self.show_points(),
+            Screen::Answer => self.wants_more = true,
+            _ => {
+                let said = if self.text.is_empty() { self.before.clone() } else { self.text.clone() };
+                if !said.is_empty() {
+                    self.put(Screen::Ask, json!({ "state": "ask", "question": last_question(&said) }));
+                    self.ask(said, true);
+                }
+            }
+        }
+    }
+
+    fn back(&mut self) {
+        let Some(a) = &self.answer else { return };
+        let (line, next) = match a.points.get(a.at) {
+            Some(p) if a.at > 0 => (p.0.clone(), a.points.get(a.at + 1)),
+            _ => (a.line.clone(), a.points.get(1)),
+        };
+        let view = json!({ "state": "lost", "line": line, "next": next.map(|p| &p.0), "source": a.source });
+        self.put(Screen::Other, view);
+    }
+}
+
+/// What a second start shows. Never over something that is showing, and not late.
+/// A paused Cue says that it is paused, so nobody thinks that it is listening.
+fn already_open(screen: Screen, ago: Duration, paused: bool) -> Option<(Screen, &'static str)> {
+    (screen == Screen::Rest && ago < BRIEF).then_some(if paused { (Screen::Note, "paused") } else { (Screen::Brief, "open") })
+}
+
+/// What the model is told.
+pub fn question(before: &str, said: &str) -> String {
+    if before.is_empty() { format!("They said: {said}") } else { format!("Already answered: {before}\nThey said: {said}") }
+}
+
+/// The last sentence, which is the question when several were said in a row.
+fn last_question(text: &str) -> &str {
+    let body = text.trim_end_matches(['?', '.', '!', ' ']);
+    let from = body.rfind(['?', '.', '!']).filter(|&i| body[i + 1..].starts_with(' ')).map_or(0, |i| i + 1);
+    text[from..].trim()
+}
+
+fn tail(text: &str, most: usize) -> String {
+    let skip = text.chars().count().saturating_sub(most);
+    let cut: String = text.chars().skip(skip).collect();
+    if skip == 0 { cut } else { cut.split_once(' ').map_or(cut.clone(), |(_, rest)| rest.to_string()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Hears the same question in everything, and can press Pause itself while it listens.
+    struct Fake {
+        heard: Arc<std::sync::atomic::AtomicUsize>,
+        pause_at: usize,
+        gate: Arc<Gate>,
+        views: Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    impl Ears for Fake {
+        fn hear(&mut self, _: &[f32]) -> String {
+            if self.heard.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1 == self.pause_at {
+                self.gate.set(Now::Paused);
+                self.views.lock().unwrap().push("click".into());
+            }
+            "How long is your runway?".into()
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    /// Runs a call on what is in the queue, then leaves it. Returns how often something was heard, the views, and how many questions were made.
+    /// The runtime runs only after a pause, for the moment that a question needs to notice it. So nothing is really sent.
+    fn call(gate: &Arc<Gate>, begun: u32, pause_at: usize, queue: Vec<Event>) -> (usize, Vec<String>, usize) {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let (heard, views) = (Arc::default(), Arc::<std::sync::Mutex<Vec<String>>>::default());
+        let (tx, rx) = mpsc::channel();
+        queue.into_iter().for_each(|e| tx.send(e).unwrap());
+        let (end, wake) = (gate.clone(), tx.clone());
+        let leave = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            end.set(Now::Off);
+            let _ = wake.send(Event::Turned);
+        });
+        let ears = Fake { heard: Arc::clone(&heard), pause_at, gate: gate.clone(), views: views.clone() };
+        let live = Live::new(Sheet::new(vec![]), Model::new("made-up".into()).unwrap(), ears, (gate.clone(), begun), runtime.handle().clone(), tx, |v| views.lock().unwrap().push(v["state"].as_str().unwrap().to_string()));
+        assert!(live.run(&rx, &mpsc::channel().1).is_some());
+        leave.join().unwrap();
+        if pause_at > 0 {
+            runtime.block_on(async { tokio::time::sleep(Duration::from_millis(30)).await });
+        }
+        (heard.load(std::sync::atomic::Ordering::Relaxed), views.lock().unwrap().clone(), runtime.metrics().num_alive_tasks())
+    }
+
+    fn pile(stretch: u32) -> Vec<Event> {
+        (0..200).map(|_| Event::Sound(stretch, vec![0.0; 1280])).collect()
+    }
+
+    #[test]
+    fn a_pause_throws_away_the_sound_that_has_piled_up() {
+        let gate = Arc::new(Gate::new());
+        let begun = gate.set(Now::On);
+        let (heard, views, asked) = call(&gate, begun, 0, pile(begun));
+        assert!(heard == 200 && asked > 0 && views[0] == "ask", "{heard} {asked} {views:?}"); // without a pause all of it counts
+
+        // Paused before any of it was worked through. The answer shortcut finds nothing to ask either.
+        let begun = gate.set(Now::On);
+        gate.set(Now::Paused);
+        let mut queue = pile(begun);
+        queue.extend([Event::Turned, Event::Deaf(true), Event::More]);
+        assert_eq!(call(&gate, begun, 0, queue), (0, vec!["paused".to_string()], 0));
+
+        // Paused while a piece of it is being worked through, also the one that completes a question. At 100 whole questions are over.
+        // Then the answer shortcut, which must not ask one of them again.
+        for at in [1, 2, 3, 4, 5, 6, 100] {
+            let begun = gate.set(Now::On);
+            let mut queue = pile(begun);
+            queue.push(Event::More);
+            let (heard, views, asked) = call(&gate, begun, at, queue);
+            let after: Vec<_> = views.iter().skip_while(|v| *v != "click").skip(1).collect();
+            assert!(heard == at && after == ["paused"] && asked == 0, "at {at}: {heard} {views:?} {asked}");
+        }
+    }
+
+    #[test]
+    fn after_a_pause_only_new_sound_is_heard() {
+        let gate = Arc::new(Gate::new());
+        let begun = gate.set(Now::On);
+        let mut queue = pile(begun);
+        gate.set(Now::Paused);
+        let again = gate.set(Now::On);
+        queue.extend([Event::Turned, Event::Turned]);
+        queue.extend((0..5).map(|_| Event::Sound(again, vec![0.0; 1280])));
+        assert_eq!(call(&gate, begun, 0, queue).0, 5);
+    }
+
+    #[test]
+    fn a_second_start_covers_nothing_and_never_hides_a_pause() {
+        let now = Duration::ZERO;
+        assert_eq!(already_open(Screen::Rest, now, false), Some((Screen::Brief, "open")));
+        assert_eq!(already_open(Screen::Rest, now, true), Some((Screen::Note, "paused")));
+        for showing in [Screen::Ask, Screen::Answer, Screen::More, Screen::Note, Screen::Brief, Screen::Other] {
+            assert_eq!(already_open(showing, now, false), None);
+            assert_eq!(already_open(showing, now, true), None);
+        }
+        assert_eq!(already_open(Screen::Rest, BRIEF, false), None);
+    }
+
+    #[test]
+    fn the_last_question_is_picked_out() {
+        assert_eq!(last_question("We like it. How long is your runway?"), "How long is your runway?");
+        assert_eq!(last_question("Is it 99.9% or less?"), "Is it 99.9% or less?");
+        assert_eq!(last_question("no marks at all"), "no marks at all");
+    }
+
+    #[test]
+    fn the_tail_starts_at_a_word() {
+        assert_eq!(tail("one two three", 7), "three");
+        assert_eq!(tail("short", 300), "short");
+    }
+}

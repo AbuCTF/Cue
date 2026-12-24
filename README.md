@@ -1,0 +1,58 @@
+# Cue
+
+**Meeting HUD.** Someone in the call asks a question, and a short answer from your own documents appears right under your camera.
+
+- **It listens by itself.** The other side asks, and the answer is there about a second later. You press nothing.
+- **It answers only from your files.** PDF, Word, PowerPoint, Excel, CSV, text and Markdown, always with the source. If something isn't in there, it says so.
+- **Numbers are copied, not written.** The model only points at a number. The app puts in what the document says.
+- **It finds contradictions before the call.** If two files disagree, it asks you which one is right.
+- **The sound stays on your PC.** Speech becomes text locally. Only text goes to the model.
+- **It stays out of a screen share.** The panel is excluded from capture and is shown only after Windows confirms that. Microsoft gives no guarantee for this, so try it in your own setup first.
+
+Early version, Windows only, in English.
+
+## Use it
+
+1. Download the zip from [Releases](../../releases), unpack it and open `Cue.exe`. It isn't signed, so Windows may warn you.
+2. Paste a [DeepInfra](https://deepinfra.com) key. It is stored encrypted, on your PC.
+3. Add a file or two and press Start listening.
+
+| Keys | |
+| --- | --- |
+| Ctrl Alt Home | Answer now, and again for more |
+| Ctrl Alt Enter | Where was I |
+| Ctrl Alt End | Hide or show |
+
+Tell the others when their words are transcribed. In many places you have to.
+
+## How it works
+
+```
+sound of the PC -> Nemotron, on the PC -> text -> DeepSeek V4.1 Flash, on DeepInfra -> checks -> panel
+```
+
+Both models are open-weight. The app is Rust and Tauri. More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+| Folder | What is in it |
+| --- | --- |
+| `src/` | The app |
+| `ui/` | The panel and the menu |
+| `prompts/` | What the model is told |
+| `checks/` | Tests of the real app, 20 recorded questions and sets of written ones |
+| `samples/` | Documents of an invented company, for testing |
+
+## Build it
+
+Rust 1.100 and Visual Studio's C++ build tools:
+
+```
+rustup default stable-x86_64-pc-windows-msvc
+cargo test
+cargo build --release
+```
+
+To run it, put `WebView2Loader.dll` and the folder `models/` from a release next to the program.
+
+## License
+
+MIT. The typeface is Hanken Grotesk, under the SIL Open Font License. The speech model has its own license from NVIDIA.

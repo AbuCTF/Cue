@@ -1,0 +1,8 @@
+# The Rust tools live in .tools, not on this PC as a whole. Use scripts/dev.sh, which points at them.
+[target.x86_64-pc-windows-gnu]
+# Rust's bundled linker writes a broken import table once Tauri is in the program, which then crashes on start.
+linker = ".tools/mingw/bin/x86_64-w64-mingw32-clang.exe"
+rustflags = ["-C", "link-self-contained=yes"]
+
+[build]
+jobs = 8 # leaves the PC usable

@@ -1,0 +1,438 @@
+"""Does anything of Cue show up in a screen share? Saves no pictures, only counts pixels.
+
+--when-idle   waits until nobody has touched the PC for 2 minutes (gives up after 45), then starts
+--now         starts at once, for a PC nobody is using
+and what to check, one of these (without one: the panel with an answer):
+--menu        the menu of the icon, held open
+--notice      the line "Cue couldn't open", which takes 60 s to come and stays 10 s
+--all         all three in a row after one wait, about seven minutes
+
+A flat backdrop goes behind the place, so anything Cue adds to a capture, a leak or a black box, shows as changed pixels.
+Each check runs twice: privacy on, then off (the control). How much counts is taken from the run itself: the backdrop alone is the noise,
+and the control has to show the window clearly on all four routes. PASS: all four saw it with privacy off and none with it on.
+SEEN: a route saw something with privacy on. Anything else is NOT RUN, never PASS.
+Cue hears only a recording played at 1% volume. If someone touches the PC, everything goes away at once.
+Run it with checks/capture.sh.
+"""
+import ctypes, json, math, os, shutil, subprocess, sys, threading, time
+from collections import Counter
+from ctypes import wintypes as w
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+W, H, BACK = 760, 170, (200, 220, 235)
+ASIDE = -700  # left of the overlay that another app keeps at the top centre
+AT, PORT = (1000, 1000), 9377  # where "test-open" in main.rs puts the click, and the debugging port that asks for it
+u, k32 = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
+ROUTES = {f"wgc-{min(2, u.GetSystemMetrics(80))}": "Windows Graphics Capture", "dxgi-0": "Desktop Duplication", "browser-chrome": "Chrome share, viewer's side", "browser-edge": "Edge share, viewer's side"}
+
+
+def say(**o):
+    print(json.dumps(o), flush=True)
+
+
+def idle():
+    class Last(ctypes.Structure):
+        _fields_ = [("size", w.UINT), ("tick", w.DWORD)]
+    x = Last(8, 0)
+    u.GetLastInputInfo(ctypes.byref(x))
+    return ((k32.GetTickCount() & 0xffffffff) - x.tick & 0xffffffff) / 1000
+
+
+def pointer_in(rect):
+    """Whether the mouse pointer is in or next to this part of the screen. Some captures show it, and it turns while a program starts."""
+    p, (x, y, bw, bh) = w.POINT(), rect
+    u.GetCursorPos(ctypes.byref(p))
+    return x - 40 <= p.x < x + bw + 40 and y - 40 <= p.y < y + bh + 40
+
+
+def route(name, seconds, rect):
+    x, y, rw, rh, *_ = map(int, rect.split(","))
+    end, (kind, _, number) = time.perf_counter() + seconds, name.partition("-")
+    if kind == "browser":
+        shift = time.perf_counter() - time.time()
+        p = subprocess.Popen([shutil.which("bun"), str(HERE / "browser.mjs"), number, str(seconds), rect], stdout=subprocess.PIPE, text=True, cwd=HERE)
+        for line in p.stdout:
+            o = json.loads(line)
+            say(t=o["ms"] / 1000 + shift, d=o["d"]) if "ms" in o else say(**o)
+    elif kind == "wgc":
+        from windows_capture import WindowsCapture
+        cap = WindowsCapture(cursor_capture=False, draw_border=False, monitor_index=int(number))
+
+        @cap.event
+        def on_frame_arrived(frame, control):
+            t = time.perf_counter()
+            d, at = where(frame.frame_buffer[y:y + rh, x:x + rw, 2::-1])
+            say(t=t, d=d, at=at)
+
+        @cap.event
+        def on_closed():
+            say(stopped="Windows closed the capture")
+        c = cap.start_free_threaded()
+        say(ready=True)
+        while time.perf_counter() < end and not c.is_finished():
+            time.sleep(0.05)
+        c.stop() if not c.is_finished() else say(stopped="the capture ended early")
+    else:
+        import dxcam
+        cam = dxcam.create(output_idx=int(number), output_color="RGB")
+        say(ready=True)
+        while time.perf_counter() < end:
+            f = cam.grab()
+            t = time.perf_counter()
+            if f is not None:
+                d, at = where(f[y:y + rh, x:x + rw])
+                say(t=t, d=d, at=at)
+            time.sleep(0.002)
+
+
+def scaling():
+    """The main screen's scaling."""
+    mon, dx, dy = u.MonitorFromPoint(w.POINT(*AT), 2), w.UINT(), w.UINT()
+    ctypes.WinDLL("shcore").GetDpiForMonitor(w.HANDLE(mon), 0, ctypes.byref(dx), ctypes.byref(dy))
+    return dx.value / 96
+
+
+def box(mode):
+    """The part of the main screen that is measured: x, y, width, height."""
+    s, screen = scaling(), u.GetSystemMetrics(0)
+    if mode == "menu":  # window.rs puts the menu above AT, centred on it, then moves it aside
+        width = math.ceil(268 * s)
+        top = max(0, AT[1] - math.ceil(520 * s))  # the menu is about 390 high before scaling
+        return (max(0, AT[0] - width // 2 + ASIDE - 20), top, width + 40, AT[1] - top)
+    if mode == "notice":  # exactly the notice: 480x40 at the top, centred, moved aside
+        width = math.ceil(480 * s)
+        return ((screen - width) // 2 + ASIDE, 0, width, math.ceil(40 * s))
+    return ((screen - W) // 2 + ASIDE, 0, W, H)
+
+
+def target(mode, windows):
+    """Those of Cue's visible windows, as cue_windows lists them, that are the thing being checked: the whole window, then the size that is left of it."""
+    s, out = scaling(), []
+    for line in windows:
+        size, _, place, *cut, _, affinity = line.split()  # "WxH at X,Y cut to WxH affinity N", mostly without the cut
+        (fw, fh), (x, y), (ww, wh) = [map(int, v.replace(",", "x").split("x")) for v in (size, place, cut[-1] if cut else size)]
+        if (mode == "answer" and ww >= math.ceil(540 * s) and math.ceil(60 * s) <= wh <= H  # not the resting line, the one-line views or the setup screen
+                or mode == "menu" and ww == math.ceil(268 * s)
+                or mode == "notice" and (ww, wh) == (math.ceil(480 * s), math.ceil(40 * s))):
+            out.append((x, y, fw, fh, ww * wh, int(affinity)))
+    return out
+
+
+def changed(rgb):
+    """Pixels that differ from the flat backdrop."""
+    return where(rgb)[0]
+
+
+def where(rgb):
+    """How many pixels differ from the flat backdrop, and the smallest box around them: left, top, right, bottom."""
+    import numpy as np
+    off = (np.abs(rgb.astype(np.int16) - np.array(BACK)) > 12).any(axis=2)
+    ys, xs = off.any(axis=1).nonzero()[0], off.any(axis=0).nonzero()[0]
+    return int(off.sum()), [int(xs[0]), int(ys[0]), int(xs[-1]) + 1, int(ys[-1]) + 1] if len(xs) else None
+
+
+def backdrop(x, y, bw, bh, seconds):
+    """A flat, click-through window that never takes the focus. A corner pixel outside the measured box keeps changing, so captures keep sending frames."""
+    import tkinter as tk
+    r = tk.Tk()
+    r.withdraw()
+    r.overrideredirect(True)
+    r.geometry(f"{bw + 40}x{bh + 40}+{x - 20}+{y}")
+    r.configure(bg="#%02x%02x%02x" % BACK)
+    dot = tk.Frame(r, width=8, height=8, bg="#ffffff")
+    dot.place(x=bw + 26, y=bh + 26)
+    r.update_idletasks()
+    h = u.GetAncestor(r.winfo_id(), 2)
+    u.SetWindowLongW(h, -20, u.GetWindowLongW(h, -20) | 0x08000000 | 0x80 | 0x20 | 0x80000)
+    u.SetLayeredWindowAttributes(h, 0, 255, 2)
+    u.SetWindowPos(w.HWND(h), w.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0040)
+    def tick(n=0):
+        dot.configure(bg="#ffffff" if n % 2 else "#dddddd")
+        r.after(30, tick, n + 1)
+    tick()
+    r.after(seconds * 1000, r.destroy)
+    print("up", flush=True)
+    r.mainloop()
+
+
+def kill(p):
+    if p.poll() is None:
+        subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
+
+
+CUTS = {}  # by window
+
+
+def cue_windows(pid):
+    """Visible windows of Cue's process: place, the size that Windows leaves of it if it is cut, and privacy setting."""
+    out = []
+
+    @ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    def each(h, _):
+        p = w.DWORD()
+        u.GetWindowThreadProcessId(w.HWND(h), ctypes.byref(p))
+        if p.value == pid and u.IsWindowVisible(w.HWND(h)):
+            r, c, a = w.RECT(), w.RECT(), w.DWORD()
+            u.GetWindowRect(w.HWND(h), ctypes.byref(r))
+            if u.GetWindowRgnBox(w.HWND(h), ctypes.byref(c)):
+                CUTS[h] = f" cut to {c.right - c.left}x{c.bottom - c.top}"
+            cut = CUTS.get(h, "")  # this reading fails now and then, and then the last one counts
+            u.GetWindowDisplayAffinity(w.HWND(h), ctypes.byref(a))
+            out.append(f"{r.right - r.left}x{r.bottom - r.top} at {r.left},{r.top}{cut} affinity {a.value}")
+        return True
+    u.EnumWindows(each, 0)
+    return out
+
+
+def cue_pid():
+    r = subprocess.run(["tasklist", "/FI", "IMAGENAME eq cue.exe", "/FO", "CSV", "/NH"], capture_output=True, text=True).stdout
+    return int(r.split('","')[1]) if '","' in r else 0
+
+
+def player(wait=0):
+    """The quiet player and its process id. With wait it never plays, and is only there for Cue to listen to."""
+    pidfile, never = HERE.parent / "target" / "player.txt", HERE.parent / "target" / "never"
+    pidfile.unlink(missing_ok=True)
+    never.unlink(missing_ok=True)
+    p = subprocess.Popen(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(HERE / "play.ps1"), str(HERE.parent / "target" / "quiet.wav"), str(pidfile)] + ([str(never), str(wait)] if wait else []))
+    limit = time.perf_counter() + 30
+    while not pidfile.exists() or not pidfile.read_text().strip():
+        if time.perf_counter() > limit or p.poll() is not None:
+            kill(p)
+            raise RuntimeError("the player didn't start")
+        time.sleep(0.1)
+    return p, pidfile.read_text().strip()
+
+
+def cue(listen_to, name, env):
+    """Starts the copy of Cue with these switches. Its log goes to target/cue-<name>.log. It closes by itself if this script dies."""
+    clean = {k: v for k, v in os.environ.items() if k != "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"}
+    log = open(HERE.parent / "target" / f"cue-{name}.log", "w")
+    env = {k: v for k, v in {**clean, "CUE_QUIT": "200", **env}.items() if v is not None}
+    return subprocess.Popen([str(HERE.parent / "target" / "check" / "cue.exe"), "--app", listen_to], cwd=HERE.parent, env=env, stdout=log, stderr=log)
+
+
+def run(mode, got, private, watch):
+    """One run of the app. Returns what each capture saw, what was in front, and whether someone came back."""
+    pl, listen_to = player(wait=0 if mode == "answer" else 200)
+    env = {"CUE_ASIDE": str(ASIDE), **({} if private else {"CUE_SHOWN": "1"})}
+    if mode == "notice":
+        env |= {"DEEPINFRA_API_KEY": None, "CUE_START": None, "CUE_HANG": "100"}
+    else:
+        env |= {"CUE_GAIN": "100", "CUE_START": "1"}
+    if mode == "menu":
+        env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = f"--remote-debugging-port={PORT} --remote-debugging-address=127.0.0.1"
+    name = {"answer": "", "menu": "menu-", "notice": "notice-"}[mode] + ("private" if private else "shown")
+    a = time.perf_counter()
+    app = cue(listen_to, name, env)
+    pid, opener, said, opened = app.pid, None, [], None
+    menu = {"open": None, "failed": None, "text": None, "checks": 0, "visible": 0}
+    seen = {"polls": 0, "first": None, "last": None, "area": 0, "affinity": [], "outside": 0}
+    windows, front, back = [], 0, False
+    if mode == "menu":
+        opener = subprocess.Popen([shutil.which("bun"), str(HERE / "open-menu.ts"), str(PORT)], stdout=subprocess.PIPE, text=True, cwd=HERE)
+
+        def listen():
+            for line in opener.stdout:
+                said.append((time.perf_counter(), json.loads(line)))
+        threading.Thread(target=listen, daemon=True).start()
+    bx, by, bw, bh = box(mode)
+    try:
+        while time.perf_counter() - a < {"answer": 62, "menu": 120, "notice": 90}[mode] and app.poll() is None:
+            for t, o in list(said):
+                menu.update({k: v for k, v in o.items() if k in menu})
+                if "open" in o:
+                    opened = t
+            if menu["failed"] or opened and time.perf_counter() - opened > 12:
+                break
+            if watch and idle() < 2:
+                back = True
+                break
+            p = w.DWORD()
+            u.GetWindowThreadProcessId(w.HWND(u.GetForegroundWindow()), ctypes.byref(p))
+            front += p.value == pid
+            now, t = cue_windows(pid), time.perf_counter()
+            windows += [s for s in now if s not in windows]
+            found = target(mode, now)
+            if opened:
+                menu["checks"] += 1
+                menu["visible"] += bool(found)
+            if found:
+                seen["polls"] += 1
+                seen["first"], seen["last"] = seen["first"] or t, t
+            for x, y, ww, wh, area, affinity in found:
+                seen["area"] = max(seen["area"], area)
+                seen["outside"] += not (bx <= x and by <= y and x + ww <= bx + bw and y + wh <= by + bh)
+                if affinity not in seen["affinity"]:
+                    seen["affinity"].append(affinity)
+            time.sleep(0.03)
+        b = time.perf_counter()
+    finally:
+        kill(app)
+        kill(pl)
+        if opener:
+            kill(opener)
+    time.sleep(3)
+    log = (HERE.parent / "target" / f"cue-{name}.log").read_text(errors="replace")
+    return {"frames": {r: [(o["t"], o["d"]) for o in list(g["frames"]) if a <= o["t"] <= b] for r, g in got.items()},
+            "places": {r: sorted({str(o["at"]) for o in list(g["frames"]) if a <= o["t"] <= b and o["d"] > 60 and o.get("at")})[:6] for r, g in got.items()},
+            "stopped": {r: g["stopped"] for r, g in got.items()}, "seen": seen, "menu": menu,
+            "answered": any(f'"state":"{x}"' in log for x in ("answer", "more", "figure")),
+            "windows": windows, "front": front, "back": back, "start": a}
+
+
+def stage(mode, watch, disturbed):
+    """Privacy on and off for one of the three, with its own backdrop and captures. None if someone came back."""
+    global ASIDE
+    ASIDE = -abs(ASIDE)
+    if pointer_in(box(mode)):  # the other side of the overlay, because nobody moves the person's mouse
+        ASIDE = -ASIDE
+    x, y, bw, bh = box(mode)
+    life = 300  # seconds. Two starts of the app can each take most of two minutes on a loaded PC
+    got = {r: {"frames": [], "ready": False, "stopped": None} for r in ROUTES}
+    if disturbed():
+        return None
+    back = subprocess.Popen([sys.executable, "-u", __file__, "--backdrop", *map(str, (x, y, bw, bh, life))], stdout=subprocess.PIPE, text=True)
+    procs = [back]
+    try:
+        back.stdout.readline()
+        for r, g in got.items():
+            p = subprocess.Popen([sys.executable, "-u", __file__, "--route", r, str(life + 10), f"{x},{y},{bw},{bh},{u.GetSystemMetrics(0)},{u.GetSystemMetrics(1)}"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            procs.append(p)
+
+            def read(p=p, g=g):
+                for line in p.stdout:
+                    try:
+                        o = json.loads(line)
+                    except ValueError:
+                        continue
+                    g["frames"].append(o) if "t" in o else g.update({k: v for k, v in o.items() if k in g})
+            threading.Thread(target=read, daemon=True).start()
+        limit = time.perf_counter() + 20
+        while not all(g["ready"] or g["stopped"] for g in got.values()) and time.perf_counter() < limit:
+            if watch and idle() < 2:
+                return None
+            time.sleep(0.05)
+        t = time.perf_counter()
+        time.sleep(2)
+        for r, g in got.items():
+            spot = next((o for o in list(g["frames"]) if o["t"] >= t + 0.5 and o["d"] > 60), None)
+            if spot:
+                print(f"    backdrop alone, {ROUTES[r]}: {spot['d']} pixels at {spot.get('at')}, pointer in the box: {pointer_in((x, y, bw, bh))}", flush=True)
+        noise = {r: max((o["d"] for o in list(g["frames"]) if o["t"] >= t + 0.5), default=-1) for r, g in got.items()}
+        if disturbed():
+            return None
+        on = run(mode, got, True, watch)
+        if on["back"] or disturbed():
+            return None
+        off = run(mode, got, False, watch)
+        return None if off["back"] else (noise, on, off)
+    finally:
+        for p in procs:
+            kill(p)
+        time.sleep(1)
+        for d in (HERE.parent / "target").glob("browser-profile-*"):  # made by browser.mjs in this run
+            shutil.rmtree(d, ignore_errors=True)
+
+
+def during(z, r):
+    """The frames captured while the thing checked was on screen."""
+    s = z["seen"]
+    return [d for t, d in z["frames"][r] if s["first"] is not None and s["first"] + 0.3 <= t <= s["last"]]
+
+
+def fault(mode, z, private):
+    """Why this run can't count, or nothing."""
+    s, m, affinity = z["seen"], z["menu"], 17 if private else 0
+    who = "privacy on" if private else "the control"
+    if mode == "menu" and not m["open"]:
+        return f"{who}: the menu didn't open ({m['failed'] or 'no answer in time'})"
+    if s["polls"] < 100:
+        return f"{who}: the window wasn't on screen long enough ({s['polls']} checks)"
+    if mode == "menu" and m["visible"] < 0.95 * m["checks"]:
+        return f"{who}: the menu didn't stay open ({m['visible']} of {m['checks']} checks)"
+    if mode == "answer" and not z["answered"]:
+        return f"{who}: the log shows no answer"
+    if s["outside"]:
+        return f"{who}: the window reached outside the measured box"
+    if s["affinity"] != [affinity]:
+        return f"{who}: the window's privacy setting was {s['affinity']}, not [{affinity}]"
+
+
+def verdict(mode, r, noise, on, off):
+    """PASS, SEEN or NOT RUN for one route, with the numbers behind it."""
+    limit = noise + 60  # more than this many changed pixels is something that wasn't there before
+    need = max(10 * limit, off["seen"]["area"] // 4)  # what the control has to show, from the noise and the window's own size
+    a, b = [d for _, d in on["frames"][r]], during(off, r)
+    n = {"noise": noise, "limit": limit, "need": need,
+         "on": {"frames": len(a), "while shown": len(during(on, r)), "changed": sum(d > limit for d in a), "most": max(a, default=0)},
+         "off": {"frames": len(off["frames"][r]), "while shown": len(b), "clear": sum(d >= need for d in b), "most": max(b, default=0)}}
+    if n["on"]["changed"]:  # to tell a leak from a stranger's window: {second after Cue was started: frames}, and when Cue's own was up
+        n["on"]["changed at second"] = dict(Counter(int(t - on["start"]) for t, d in on["frames"][r] if d > limit))
+        s = on["seen"]
+        n["on"]["at"] = on["places"][r]
+        n["on"]["cue on screen"] = None if s["first"] is None else (round(s["first"] - on["start"], 1), round(s["last"] - on["start"], 1))
+    why = None
+    if not 0 <= noise <= 60:
+        why = "the backdrop alone wasn't clean" if noise > 60 else "no frames of the backdrop alone"
+    elif n["on"]["changed"]:
+        return "SEEN", n
+    elif n["off"]["clear"] < 20:
+        why = "the control didn't show it"
+    else:
+        why = fault(mode, on, True) or fault(mode, off, False)
+        if not why and (on["stopped"][r] or off["stopped"][r]):
+            why = f"the capture stopped ({on['stopped'][r] or off['stopped'][r]})"
+        if not why and n["on"]["while shown"] < 60:
+            why = "too few frames while it was on screen"
+    return (f"NOT RUN, {why}" if why else "PASS"), n
+
+
+def report(mode, noise, on, off):
+    title = {"answer": "Panel with an answer", "menu": "Menu", "notice": "Couldn't-open notice"}[mode]
+    words = []
+    for r, route_name in ROUTES.items():
+        v, n = verdict(mode, r, noise[r], on, off)
+        words.append(v.split(",")[0])
+        print(f"{title}, {route_name}: {v}\n    backdrop alone {n['noise']}, counts above {n['limit']}, control needs {n['need']}\n    privacy on:  {n['on']}\n    privacy off: {n['off']}")
+    for name, z in (("on", on), ("off", off)):
+        print(f"{title}, privacy {name}: Cue was in front in {z['front']} checks. Seen: {z['seen']['polls']} checks, affinity {z['seen']['affinity']}. Windows: {' | '.join(z['windows'])}")
+    overall = "SEEN" if "SEEN" in words else "PASS" if words == ["PASS"] * len(ROUTES) else "NOT RUN"
+    print(f"RESULT {title}: {overall}", flush=True)
+    return overall
+
+
+if __name__ == "__main__":
+    u.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+    u.GetForegroundWindow.restype = w.HWND
+    if "--route" in sys.argv:
+        route(sys.argv[-3], float(sys.argv[-2]), sys.argv[-1])
+    elif "--backdrop" in sys.argv:
+        backdrop(*map(int, sys.argv[-5:]))
+    elif "--now" in sys.argv or "--when-idle" in sys.argv:
+        watch, give_up = "--when-idle" in sys.argv, time.time() + 45 * 60
+        modes = ["answer", "menu", "notice"] if "--all" in sys.argv else ["menu"] if "--menu" in sys.argv else ["notice"] if "--notice" in sys.argv else ["answer"]
+        quiet = None  # since when nobody has touched the PC, once the wait is over
+        disturbed = lambda: watch and idle() < time.time() - quiet
+        while modes:
+            if quiet is None:
+                while watch and idle() < 120:
+                    if time.time() > give_up:
+                        sys.exit(f"The PC was in use the whole time, so there is no result for: {', '.join(modes)}.")
+                    time.sleep(5)
+                quiet = time.time()
+            print("started", modes[0], time.strftime("%H:%M:%S"), flush=True)
+            try:
+                result = stage(modes[0], watch, disturbed)
+            except Exception as e:  # one check that breaks must not lose the others
+                print(f"RESULT {modes[0]}: NOT RUN, {type(e).__name__}: {e}", flush=True)
+                modes.pop(0)
+                continue
+            if result:
+                report(modes.pop(0), *result)
+            else:
+                print("someone came back, waiting again", flush=True)
+                quiet = None
+    else:
+        print(__doc__)
