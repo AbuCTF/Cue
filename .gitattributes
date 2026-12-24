@@ -4,3 +4,4 @@
 *.ico binary
 *.ttf binary
 *.woff2 binary
+*.cmd text eol=crlf

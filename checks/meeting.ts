@@ -26,7 +26,7 @@ const key = process.env.DEEPINFRA_API_KEY;
 if (!key) { console.log("NOT RUN: no key. Run checks/meeting.sh"); process.exit(1); }
 const CHAT = "deepseek-ai/DeepSeek-V4.1-Flash-1214", VOICE = "hexgrad/Kokoro-82M", MOST_CENTS = 40;
 const now = () => performance.now() / 1000, sleep = (s: number) => Bun.sleep(Math.max(0, s * 1000));
-const say = (...a: any[]) => console.log(now().toFixed(1).padStart(6), ...a);
+const say = (...a: any[]) => (live ? console.log(...a) : console.log(now().toFixed(1).padStart(6), ...a)); // a person needs no clock
 let spent = 0; // dollars, as DeepInfra estimates them. Cue's own calls are not in it
 
 async function post(path: string, body: object) {
@@ -126,7 +126,7 @@ async function end(why: string) {
   quit();
   if (app) await Promise.race([app.exited, sleep(4)]);
   app?.kill();
-  say(why + ". The meeting is over.");
+  say(`\n${why} after ${done.length} of ${turns.length} turns. The meeting is over.`);
   process.exit(live ? 0 : 1); // outside --live nobody should be closing anything
 }
 process.on("SIGINT", () => end("Stopped"));
@@ -239,7 +239,7 @@ try {
   press("quit");
   await Promise.race([app.exited, sleep(5)]);
 } catch (e: any) {
-  say("STOPPED:", e.message);
+  say(live ? "The meeting could not go on:" : "STOPPED:", e.message);
   process.exitCode = 1;
 } finally {
   try { player.stdin.end(); } catch {}
@@ -248,7 +248,7 @@ try {
 
 // ---- marking ----
 if (!done.length) process.exit(1);
-if (live) { say(`The meeting is over after ${done.length} turns.`); process.exit(process.exitCode ?? 0); }
+if (live) say("\nThe meeting is over. Marking the answers...");
 const facts: any[] = JSON.parse(readFileSync(root + "/data/test/facts.json", "utf8"));
 const used = new Set(facts.map((f) => f.file as string));
 const docs = Object.fromEntries(SET.files.filter((f) => used.has(f.split("/").at(-1)!)).map((f) => [f.split("/").at(-1)!.replace(/\.[^.]*$/, ""), readFileSync(`${root}/${f}`, "utf8")]));
@@ -270,7 +270,7 @@ wrong: it states something the documents don't support, answers a different ques
 missed: a reply was needed and nothing was shown.
 unneeded: no reply was needed and something was shown.
 quiet: no reply was needed and nothing was shown.`;
-for (const [i, t] of done.entries()) {
+await Promise.all(done.map(async (t, i) => {
   const shown = t.shown.map((s: any) => s.line).filter(Boolean);
   const before = done.slice(0, i).flatMap((d) => [`Other side: ${d.said}`, `Person: ${d.shown.map((s: any) => s.line).join(" ") || d.pressed?.line || "(nothing)"}`]).join("\n");
   try {
@@ -281,7 +281,7 @@ for (const [i, t] of done.entries()) {
   const all = [...t.shown, ...(t.pressed?.line ? [t.pressed] : []), ...(t.more?.points ?? [])];
   t.figures = all.flatMap((s: any) => figures(s.line ?? "").flatMap((n) =>
     !figures(Object.values(docs).join("\n")).includes(n) ? [`${n} is in no document`] : s.source && docs[s.source] && !figures(docs[s.source]).includes(n) ? [`${n} is not in ${s.source}, the source shown`] : []));
-}
+}));
 // The reply to the whole of what was said is the last one. One from before the end of speech was for only a part of it.
 const times = done.filter((t) => t.needs && t.shown.at(-1)?.after > 0).map((t) => t.shown.at(-1).after).sort((a, b) => a - b);
 const early = done.filter((t) => t.shown.some((s: any) => s.after < 0)).map((t) => t.n);
@@ -300,5 +300,13 @@ const md = [`# Mock meeting, ${tag}: ${done.length} of ${turns.length} turns, ${
     t.figures.length && `FIGURES: ${t.figures.join(", ")}`].filter(Boolean).join("\n"))].join("\n");
 writeFileSync(`${out}/${tag}.md`, md + "\n");
 writeFileSync(`${out}/${tag}.json`, JSON.stringify(done, null, 1));
-console.log("\n" + md);
+if (live) {
+  const asked = done.filter((t) => t.mark.needs_reply), of = (...v: string[]) => asked.filter((t) => v.includes(t.mark.verdict)).length;
+  const uncalled = done.filter((t) => t.mark.verdict == "unneeded").length, unmarked = done.filter((t) => t.mark.verdict == "unmarked").length;
+  say(`\nQuestions and worries: ${asked.length}. Cue was right on ${of("right")}, partly right on ${of("partial")}, wrong or silent on ${asked.length - of("right", "partial")}.`);
+  if (times.length) say(`Its answer came ${times[times.length >> 1].toFixed(1)} s after the question ended, typically, and ${times.at(-1).toFixed(1)} s at the slowest.`);
+  if (uncalled) say(`It also showed something ${uncalled == 1 ? "once" : uncalled + " times"} when nothing was asked.`);
+  if (unmarked) say(`${unmarked} could not be marked.`);
+  say("A model did the marking, so take it as a guide. Every turn: target\\meeting\\live.md");
+} else console.log("\n" + md);
 process.exit(process.exitCode ?? 0);
