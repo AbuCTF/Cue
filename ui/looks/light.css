@@ -1,0 +1,111 @@
+/* Light, the look of Cue: small, light and see-through, set like a business document.
+   --size is the size of the words during a call. Everything else there follows from it.
+   --solid, from 0 to 1, says how much the panel hides of what is behind it. It is chosen with Ctrl Alt Down and Up. */
+.light { --size: 20px; --solid: .67; --a: min(.98, .58 + .4 * var(--solid)); --c: 255 255 255; --ink: #14181b; --soft: #343b40; --flag: #98261a; --hair: rgb(20 24 27 / .22); --fill: rgb(20 24 27 / .09);
+  --e: cubic-bezier(.22, .9, .24, 1); --w: 44px; --h: 3px; width: var(--w); height: var(--h); border-radius: 0 0 8px 8px; color: var(--ink);
+  font-family: "Source Serif 4", Cambria, Georgia, serif; font-variant-numeric: lining-nums; transition: width .3s var(--e), height .3s var(--e);
+  background: rgb(var(--c) / var(--a)); box-shadow: inset 0 0 0 1px var(--hair), 0 1px 6px rgb(20 24 27 / .16); }
+.light[data-state="rest"] { border-radius: 0 0 2px 2px; background: rgb(var(--c) / .8); box-shadow: inset 0 0 0 1px rgb(20 24 27 / .35); }
+/* What is read and clicked before a call hides more than what is glanced at during one. */
+.light:is([data-state="key"], [data-state="files"], [data-state="listen"], [data-state="keys"]) { --a: min(.985, .84 + .16 * var(--solid)); border-radius: 0 0 11px 11px; }
+
+/* As big as its words. A quiet zone right around the letters keeps the page behind them away. */
+.light section { position: absolute; left: 50%; top: 0; transform: translateX(-50%); width: max-content; padding: 0 .8em; font-size: var(--size); white-space: nowrap; overflow-wrap: break-word; text-shadow: 0 0 2px rgb(var(--c) / .8), 0 0 5px rgb(var(--c) / .7); }
+.light section.rest { padding: 0; }
+.light .bar { display: flex; align-items: baseline; line-height: 1.9em; }
+.light .n { font-size: 1.25em; line-height: 1; font-weight: 500; }
+.light .bar > * + *::before { content: ""; display: inline-block; flex: none; align-self: center; width: 1px; height: 13px; margin: 0 12px; vertical-align: -2px; background: rgb(20 24 27 / .4); }
+.light :is(.src, .of, .lab) { font-size: .65em; color: var(--soft); } .light :is(.src, .of) { display: flex; min-width: 0; } .light .of > .src { font-size: 1em; }
+.light :is(.side, .next, .detail, .flag) { font-size: .75em; color: var(--soft); } .light .flag { color: var(--flag); }
+.light .bar > :not(.big) { line-height: inherit; }
+.light .q { font-size: .8em; line-height: 2em; text-align: center; }
+.light .detail { width: 0; min-width: 100%; margin-top: -5px; padding-bottom: 7px; line-height: 1.27em; white-space: normal; } /* it never makes the panel wider, or the answer would move */
+/* A long source gives way in the middle, so its end stays readable: the page, or the kind of file. */
+.light .ends > * { white-space: pre; }
+.light .ends > :first-child { flex: 1 1 0; width: 0; max-width: max-content; overflow: hidden; }
+.light .ends > :last-child { flex: none; }
+.light :is(.bar, .of) > .ends { width: 16em; }
+.light ul li > .ends { display: flex; min-width: 0; flex: 1 1 0; } .light small.ends { display: flex; min-width: 0; }
+
+/* two answers at once */
+.light section:has(.bar + .bar) { padding-block: 2px; } .light .bar:is(:has(+ .bar), .bar + .bar) { line-height: 1.6em; } .light .bar:is(:has(+ .bar), .bar + .bar) > .src { margin-left: auto; }
+/* where you were */
+.light .was { display: grid; grid-template-columns: max-content auto; align-items: baseline; column-gap: 12px; line-height: 1.6em; padding: 2px 0 5px; } .light .was .next, .light .was .lab:not(:first-child) { line-height: 1.55em; }
+/* The longer answer. Every point has its place already, so the panel keeps its size from the first to the last. */
+.light ol { display: grid; padding-bottom: 7px; } .light ol li { grid-area: 1 / 1; display: grid; grid-template-columns: 1fr max-content; column-gap: 24px; align-items: baseline; align-content: start; line-height: 1.8em; transition: opacity .2s linear; } .light .new li { transition: none; }
+.light ol li[data-place="off"] { opacity: 0; } .light .of > .src::after { content: ", "; white-space: pre; } .light ol .big { grid-column: 1 / 3; } .light ol :is(.next, .of) { grid-row: 2; line-height: 1.35em; } .light ol .of { grid-column: 2; }
+
+/* a line that is too long for one */
+.light section.wrap { max-width: 27em; white-space: normal; padding-block: 6px; } .light .wrap :is(.bar, ol li, .was) { line-height: 1.3em; } .light .wrap .big { min-width: 0; text-wrap: balance; } .light .wrap .n { line-height: 1.1; font-size: 1.15em; } .light .wrap .q { line-height: 1.4em; text-wrap: balance; } .light .wrap ol { padding-bottom: 2px; } .light .wrap .next { white-space: normal; }
+.light .wrap .bar { display: block; } .light .wrap .bar > * + * { line-height: 1.55em; } .light .wrap .bar > * + *::before { content: none; }
+
+/* one line over full screen */
+.light .one :is(.bar, li) { line-height: 1.7em; } .light .one ol { padding: 0; } .light .one .was { display: block; padding: 0; line-height: 1.7em; } .light .one .bar:is(:has(+ .bar), .bar + .bar) { line-height: 1.5em; }
+
+/* Setup and shortcuts */
+.light section:is(.key, .files, .listen, .keys) .flag { font-size: 15px; }
+.light section:is(.key, .files, .listen) { width: 520px; padding: 14px 22px 18px; white-space: normal; }
+.light section.keys { width: 430px; padding: 14px 22px 10px; }
+.light h2 { font-size: 20px; line-height: 28px; font-weight: 500; }
+.light label { display: block; margin-top: 2px; font-size: 15px; line-height: 22px; color: var(--soft); }
+.light label.flag { font-size: 15px; line-height: 22px; color: var(--flag); }
+.light .field { display: flex; gap: 10px; margin-top: 10px; }
+.light input { flex: 1; min-width: 0; height: 38px; padding: 0 12px; border: 1px solid rgb(20 24 27 / .5); border-radius: 6px; background: rgb(255 255 255 / .7); color: inherit; font: inherit; font-size: 16px; user-select: text; }
+.light input::placeholder { color: #5a6267; }
+.light button { min-height: 34px; padding: 0 13px; border: 0; border-radius: 6px; background: var(--fill); color: var(--ink); font: inherit; font-size: 15px; font-weight: 500; }
+.light button:hover { background: rgb(20 24 27 / .17); }
+.light button.go { background: #1f2c3d; color: #fff; }
+.light button.go:hover { background: #2c3d53; }
+.light button:disabled { background: rgb(20 24 27 / .05); color: #5a6267; }
+.light button:focus-visible, .light input:focus-visible { outline: 2px solid #1f4fa3; outline-offset: 2px; }
+.light .head, .light .foot { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.light .foot { margin-top: 10px; font-size: 15px; color: var(--soft); }
+.light .foot div { flex: none; display: flex; gap: 10px; }
+.light .head + .foot { margin-top: 22px; }
+.light ul { margin-top: 10px; list-style: none; }
+.light ul li { position: relative; box-sizing: content-box; display: flex; justify-content: space-between; align-items: center; gap: 24px; height: 35px; border-top: 1px solid var(--hair); font-size: 16px; }
+.light ul li:first-child { border-top: 0; }
+.light ul li > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.light ul li > :last-child, .light ul li > span + span { flex: none; font: inherit; font-size: 15px; color: var(--soft); }
+.light ul li span.flag { color: var(--flag); }
+/* Six files, then it scrolls. The bar sits in the margin, so the rows are as wide with it as without. */
+.light .files ul { max-height: 215px; margin-right: -14px; padding-right: 10px; overflow-y: scroll; }
+.light .files ul:has(+ .conflict) { max-height: 143px; } /* four, to leave room for the question */
+.light ul::-webkit-scrollbar { width: 4px; }
+.light ul::-webkit-scrollbar-thumb { border-radius: 2px; background: rgb(20 24 27 / .5); }
+.light ul li .remove { position: absolute; right: -10px; height: 28px; min-height: 0; padding: 0 10px; opacity: 0; background: var(--fill); }
+.light ul li:is(:hover, :has(:focus-visible)) .remove { opacity: 1; }
+.light ul li:hover .remove:hover { background: rgb(20 24 27 / .17); color: var(--ink); }
+.light ul li:is(:hover, :has(:focus-visible)) > span:nth-child(2):not(:last-child) { opacity: 0; }
+.light .taken { margin-top: 10px; font-size: 15px; line-height: 22px; color: var(--flag); }
+.light .conflict { padding: 8px 0 3px; border-top: 1px solid var(--hair); }
+.light .conflict .flag { line-height: 22px; text-wrap: balance; }
+.light .conflict div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 8px; }
+.light .conflict button { display: flex; align-items: center; gap: 12px; min-height: 44px; padding-block: 6px; text-align: left; }
+.light .conflict.rows div { grid-template-columns: minmax(0, 1fr); gap: 8px; } /* more than two, a whole sentence instead of a value, or a long source */
+.light .conflict.rows button { justify-content: space-between; gap: 24px; min-height: 38px; }
+.light .conflict small { text-wrap: balance; }
+.light .conflict small.ends { flex: 1 1 0; }
+.light .conflict.rows small { flex: none; max-width: 70%; }
+.light .conflict.rows small.ends { width: 70%; justify-content: flex-end; }
+.light .conflict.long small { max-width: 40%; }
+.light .conflict.long b { font-size: 16px; line-height: 21px; }
+.light .conflict:not(.long) b { flex: none; white-space: nowrap; } /* a number never breaks */
+.light b { font-size: 24px; font-weight: 500; }
+.light small { font-size: 14px; font-weight: 400; color: var(--soft); }
+/* The app that Cue listens to */
+.light .from { display: flex; justify-content: space-between; align-items: center; gap: 24px; height: 38px; border-top: 1px solid var(--hair); font-size: 16px; color: var(--soft); }
+.light .from p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.light .from b { font-size: 16px; font-weight: 400; color: var(--ink); }
+.light .from button { flex: none; min-height: 28px; }
+.light .apps { max-height: 215px; margin-inline: -10px -14px; padding-right: 10px; overflow-y: scroll; }
+.light .apps li { margin-left: 10px; }
+.light .apps li > button { display: flex; align-items: center; gap: 10px; width: calc(100% + 20px); height: 100%; min-height: 0; margin-inline: -10px; padding: 0 10px; background: none; color: var(--ink); font-size: 16px; font-weight: 400; text-align: left; }
+.light .apps li > button:hover { background: var(--fill); }
+.light .apps li > button:focus-visible { outline-offset: -2px; }
+.light .apps li > [aria-current] { font-weight: 500; }
+.light .apps span:not(.tick) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.light .apps small { flex: none; margin-left: auto; font-size: 15px; color: var(--soft); }
+.light .tick { flex: none; width: 16px; height: 16px; }
+.light [aria-current] .tick::before { content: ""; display: block; width: 5px; height: 10px; margin: 1px 0 0 5px; border: solid currentColor; border-width: 0 1.8px 1.8px 0; transform: rotate(45deg); }
+.light .hint { margin-top: 8px; white-space: pre-line; font-size: 15px; line-height: 22px; color: var(--soft); }

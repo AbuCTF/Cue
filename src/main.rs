@@ -1,11 +1,13 @@
 //! cue                       the panel, listening to everything this PC plays
-//! cue --app <process id>    listens to one app only
+//! cue --app <process id>    listens to one app only. With the path of a program instead, Cue also finds it again after it was closed
 //! cue facts <file>...       reads documents into data/facts.json
 //! cue text <file>           prints what Cue reads from a file
 //! cue ask <file> [prompt]   asks written questions three times each and counts the right answers. See checks/questions
 //! cue wav <file>...         plays recordings through the whole thing without a window or a sound, and prints what would show
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod apps;
+mod clipboard;
 mod document;
 mod facts;
 mod key;
@@ -17,13 +19,13 @@ mod speech;
 mod window;
 
 use facts::{Fact, Sheet};
-use live::{BRIEF, Event, Live, Opened};
+use live::{BRIEF, Event, KEYS, Live, Soon};
 use model::Model;
 use serde_json::Value;
 use setup::{Act, Setup};
 use speech::Speech;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 use tauri::tray::{MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -57,6 +59,15 @@ pub fn test_switch(name: &str) -> Option<f32> {
     if cfg!(debug_assertions) { std::env::var(name).ok()?.parse().ok() } else { None }
 }
 
+/// Never the real clipboard in a test, because what the person copied last is on it.
+fn to_clipboard(text: &str) -> bool {
+    if test_switch("CUE_ASIDE").is_some() {
+        eprintln!("copied: {text}");
+        return true;
+    }
+    clipboard::copy(text)
+}
+
 /// A key from the environment, for testing. It is used but never saved.
 fn given_key() -> Option<String> {
     std::env::var("DEEPINFRA_API_KEY").ok().map(|k| k.trim().to_string()).filter(|k| !k.is_empty())
@@ -85,7 +96,7 @@ fn main() -> Result<()> {
         }
         Some("ask") => runtime.block_on(ask(&args[1..])),
         Some("wav") => play_files(&args[1..], &runtime),
-        Some("--app") => panel(Some(args.get(1).ok_or("--app needs a process id")?.parse()?), runtime),
+        Some("--app") => panel(Some(apps::App::new(args.get(1).ok_or("--app needs a process id or a program")?)?), runtime),
         None => panel(None, runtime),
         Some(other) => Err(format!("There is no command {other}").into()),
     }
@@ -189,7 +200,7 @@ fn play_files(files: &[String], runtime: &tokio::runtime::Runtime) -> Result<()>
         }
         std::process::exit(0);
     });
-    Live::new(load_sheet()?, model, speech, (gate, begun), runtime.handle().clone(), tx, move |view| println!("{:7.2}  {view}", start.elapsed().as_secs_f32())).run(&rx, &mpsc::channel().1);
+    Live::new(load_sheet()?, model, speech, (gate, begun), Arc::default(), runtime.handle().clone(), tx, move |view| println!("{:7.2}  {view}", start.elapsed().as_secs_f32())).run(&rx, &mpsc::channel().1);
     Ok(())
 }
 
@@ -244,14 +255,21 @@ struct Shared {
     menu: window::Menu,
     acts: mpsc::Sender<Act>,
     events: mpsc::Sender<Event>,
-    opened: mpsc::Sender<Opened>,
+    soon: mpsc::Sender<Soon>,
     /// Sound is recorded only while this is on. Changed only while `call` is locked, so the two never disagree.
     gate: Arc<sound::Gate>,
+    hearing: Arc<sound::Hearing>,
     call: Mutex<Option<Call>>, // None during setup
     menu_closed: Mutex<Option<Instant>>,
+    /// There has been an answer in this call, so there is something to copy.
+    answered: AtomicBool,
+    /// How much the panel hides of what is behind it, as a step of SOLID.
+    solid: AtomicUsize,
     /// Shortcuts that Windows refused, as KEYS writes them. Mostly because another app has them.
     taken: Mutex<Vec<&'static str>>,
 }
+
+const SOLID: [f32; 4] = [0.0, 0.33, 0.67, 1.0];
 
 struct Call {
     since: Instant,
@@ -267,6 +285,9 @@ impl Shared {
             "minutes": call.as_ref().map_or(0, |c| c.since.elapsed().as_secs() / 60),
             "files": call.as_ref().map_or(0, |c| c.files),
             "off": call.as_ref().is_some_and(|c| c.paused) && self.panel.hidden(),
+            "deaf": call.as_ref().and_then(|_| self.hearing.deaf()).map(|app| serde_json::json!({ "app": app })),
+            "solid": self.solid(),
+            "copy": call.is_some() && self.answered.load(Relaxed),
             "hidden": self.panel.hidden(),
             "moved": self.panel.moved(),
             "taken": *self.taken.lock().unwrap(),
@@ -279,6 +300,22 @@ impl Shared {
         window::may_take_keyboard(call.is_some(), call.as_ref().is_some_and(|c| c.paused), test_switch("CUE_ASIDE").is_some(), menu, start)
     }
 
+    fn solid(&self) -> f32 {
+        SOLID[self.solid.load(Relaxed).min(SOLID.len() - 1)]
+    }
+
+    /// Fainter or stronger by one step, and remembered. Only while the panel is there to see it.
+    fn turn(&self, app: &AppHandle, up: bool) {
+        if self.panel.hidden() {
+            return;
+        }
+        let now = self.solid.load(Relaxed);
+        let next = if up { (now + 1).min(SOLID.len() - 1) } else { now.saturating_sub(1) };
+        self.solid.store(next, Relaxed);
+        let _ = std::fs::write(data().join("solid"), next.to_string());
+        let _ = app.emit("solid", self.solid());
+    }
+
     /// False if there was nothing to change.
     fn listen(&self, on: bool) -> bool {
         let mut call = self.call.lock().unwrap();
@@ -287,6 +324,14 @@ impl Shared {
         self.gate.set(if on { sound::Now::On } else { sound::Now::Paused });
         let _ = self.events.send(Event::Turned);
         true
+    }
+
+    /// After sleep: what was said before it is over, and the sound is opened anew. The panel says whether Cue listens, as after a pause.
+    fn begin_again(&self) {
+        if let Some(call) = self.call.lock().unwrap().as_ref() {
+            self.gate.set(if call.paused { sound::Now::Paused } else { sound::Now::On });
+            let _ = self.events.send(Event::Turned);
+        }
     }
 
     fn pause(&self) {
@@ -329,7 +374,7 @@ impl Shared {
     /// For a panel that comes back during a call: whether Cue is listening.
     fn say(&self) {
         if let Some(call) = self.call.lock().unwrap().as_ref() {
-            let _ = self.opened.send(Opened { at: Instant::now(), say: if call.paused { "paused" } else { "on" } });
+            let _ = self.soon.send(Soon::Say(Instant::now(), if call.paused { "paused" } else { "on" }));
         }
     }
 
@@ -386,11 +431,14 @@ fn menu(app: AppHandle, shared: tauri::State<Arc<Shared>>, what: &str) {
         // The same as the shortcuts, which another app may have.
         "more" => drop(shared.events.send(Event::More)),
         "back" => drop(shared.events.send(Event::Back)),
+        "copy" => drop(shared.soon.send(Soon::Copy(Instant::now(), to_clipboard))),
         "screen" => drop(std::fs::write(data().join("screen"), shared.panel.next_screen())),
         "quit" => app.exit(0),
         "test-open" if cfg!(debug_assertions) => shared.open_menu(&app, 1000, 1000), // as a click on the icon would
         "test-more" if cfg!(debug_assertions) => drop(shared.events.send(Event::More)),
+        "test-up" | "test-down" if cfg!(debug_assertions) => shared.turn(&app, what == "test-up"),
         "test-back" if cfg!(debug_assertions) => drop(shared.events.send(Event::Back)),
+        "test-woke" if cfg!(debug_assertions) => window::pretend_woke(&shared.panel),
         "test-copied" | "test-moved" if cfg!(debug_assertions) => window::pretend(&shared.panel, what == "test-moved"),
         _ => {}
     }
@@ -455,7 +503,7 @@ fn wake(page: &WebviewWindow) {
     });
 }
 
-fn panel(only: Option<u32>, runtime: tokio::runtime::Runtime) -> Result<()> {
+fn panel(only: Option<apps::App>, runtime: tokio::runtime::Runtime) -> Result<()> {
     let bell = match window::start_once(&data(), CLOSING) {
         window::Start::First(bell) => bell,
         window::Start::Second => {
@@ -466,7 +514,7 @@ fn panel(only: Option<u32>, runtime: tokio::runtime::Runtime) -> Result<()> {
     let opening = window::Opening::now();
     let (acts, acted) = mpsc::channel::<Act>();
     let (tx, rx) = mpsc::channel::<Event>();
-    let (open_again, opened_again) = mpsc::channel::<Opened>();
+    let (soon, asked_soon) = mpsc::channel::<Soon>();
     let (page_ready, wait_for_page) = mpsc::channel::<()>();
     let handle = runtime.handle().clone();
     tauri::Builder::default()
@@ -505,10 +553,13 @@ fn panel(only: Option<u32>, runtime: tokio::runtime::Runtime) -> Result<()> {
                 menu: window::Menu::new(menu_page.hwnd()?),
                 acts: acts.clone(),
                 events: tx.clone(),
-                opened: open_again.clone(),
+                soon: soon.clone(),
                 gate: Arc::new(sound::Gate::new()),
+                hearing: Arc::default(),
                 call: Mutex::new(None),
                 menu_closed: Mutex::new(None),
+                answered: AtomicBool::new(false),
+                solid: AtomicUsize::new(std::fs::read_to_string(data().join("solid")).ok().and_then(|x| x.trim().parse().ok()).unwrap_or(2)),
                 taken: Mutex::default(),
             });
             app.manage(shared.clone());
@@ -532,11 +583,14 @@ fn panel(only: Option<u32>, runtime: tokio::runtime::Runtime) -> Result<()> {
                 })
                 .build(app)?;
 
-            for (code, name) in [(Code::Escape, "Ctrl Alt Esc"), (Code::Enter, "Ctrl Alt Enter"), (Code::Backspace, "Ctrl Alt Backspace")] {
+            for ((_, name), code) in KEYS.into_iter().zip([Code::Escape, Code::Enter, Code::Backspace, Code::KeyG, Code::ArrowDown, Code::ArrowUp]) {
                 let s = shared.clone();
-                let taken = app.global_shortcut().on_shortcut(Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), code), move |_, _, e| {
+                let taken = app.global_shortcut().on_shortcut(Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), code), move |app, _, e| {
                     if e.state() == ShortcutState::Pressed {
                         let _ = match code {
+                            Code::KeyG if s.panel.hidden() => Ok(()), // nothing would say so
+                            Code::KeyG => Ok(drop(s.soon.send(Soon::Copy(Instant::now(), to_clipboard)))),
+                            Code::ArrowDown | Code::ArrowUp => Ok(s.turn(app, code == Code::ArrowUp)),
                             Code::Enter => s.events.send(Event::More),
                             Code::Backspace => s.events.send(Event::Back),
                             _ => Ok(s.off_or_on()),
@@ -553,10 +607,17 @@ fn panel(only: Option<u32>, runtime: tokio::runtime::Runtime) -> Result<()> {
             let s = shared.clone();
             std::thread::spawn(move || {
                 let _ = wait_for_page.recv();
+                let _ = page.emit("solid", s.solid()); // before anything is shown
                 let _ = page_up.send(());
                 wake(&page);
                 wake(&menu_page);
+                let mut last = Instant::now();
                 loop {
+                    let gap = std::mem::replace(&mut last, Instant::now()).elapsed();
+                    if window::woke(&s.panel, gap > Duration::from_secs(5)) {
+                        eprintln!("the PC was asleep");
+                        s.begin_again();
+                    }
                     window::watch(&s.panel, &s.menu);
                     std::thread::sleep(Duration::from_millis(200));
                 }
@@ -569,7 +630,7 @@ fn panel(only: Option<u32>, runtime: tokio::runtime::Runtime) -> Result<()> {
                         // During setup the panel itself is enough to see. In a call it can be next to nothing.
                         if s.panel.bring_back() && let Some(call) = s.call.lock().unwrap().as_ref() {
                             // The lock is held meanwhile, so a pause can't come in between.
-                            let _ = open_again.send(Opened { at: Instant::now(), say: if call.paused { "paused" } else { "open" } });
+                            let _ = soon.send(Soon::Say(Instant::now(), if call.paused { "paused" } else { "open" }));
                         }
                     }
                 });
@@ -591,6 +652,13 @@ fn panel(only: Option<u32>, runtime: tokio::runtime::Runtime) -> Result<()> {
                 let show = move |mut view: Value| {
                     let state = view["state"].as_str().unwrap_or("rest").to_string();
                     let typing = matches!(state.as_str(), "key" | "files");
+                    let again = view["again"] == true; // it was covered for a moment
+                    if let Some(v) = view.as_object_mut() {
+                        v.remove("again");
+                    }
+                    if state == "answer" {
+                        s.answered.store(true, Relaxed);
+                    }
                     // Over slides or a video the panel keeps to a single line.
                     if !typing && state != "rest" && s.panel.full_screen() {
                         view["one"] = true.into();
@@ -606,7 +674,7 @@ fn panel(only: Option<u32>, runtime: tokio::runtime::Runtime) -> Result<()> {
                     }
                     s.panel.typing(typing);
                     let _ = out.emit_to("panel", "view", &view);
-                    s.panel.raise(state != "rest");
+                    s.panel.raise(state != "rest" && !again);
                     // With the first screen only. If the person has gone somewhere else meanwhile, the keyboard stays there.
                     if !opened.swap(true, Relaxed) && typing && s.may_take_keyboard(false, true) {
                         s.panel.take_keyboard_since(opening);
@@ -623,9 +691,10 @@ fn panel(only: Option<u32>, runtime: tokio::runtime::Runtime) -> Result<()> {
                     let setup = Setup { data: data(), runtime: handle.clone(), tx: acts.clone(), show: show.clone() };
                     let Some((model, facts)) = setup.run(&acted, given_key()) else { return };
                     while rx.try_recv().is_ok() {} // left over from before
-                    while opened_again.try_recv().is_ok() {}
+                    while asked_soon.try_recv().is_ok() {}
                     let files = facts.iter().map(|f| &f.file).collect::<std::collections::HashSet<_>>().len();
                     shared.panel.call(true);
+                    shared.answered.store(false, Relaxed);
                     // Nothing is heard before this point. From here sound is kept even if the model is still loading, and read once it is ready.
                     let begun = {
                         let mut call = shared.call.lock().unwrap();
@@ -636,13 +705,10 @@ fn panel(only: Option<u32>, runtime: tokio::runtime::Runtime) -> Result<()> {
                     shared.panel.give_back();
                     let connections = handle.spawn(model.clone().stay_open());
                     if !std::mem::replace(&mut recording, true) {
-                        let (hear, trouble, s, gain) = (tx.clone(), tx.clone(), shared.clone(), test_switch("CUE_GAIN").unwrap_or(1.0));
+                        let (hear, only, s, gain) = (tx.clone(), only.clone(), shared.clone(), test_switch("CUE_GAIN").unwrap_or(1.0));
                         std::thread::spawn(move || {
                             let send = |stretch, x: Vec<f32>| hear.send(Event::Sound(stretch, x.into_iter().map(|x| x * gain).collect())).is_ok();
-                            sound::listen(only, &s.gate, send, |problem| {
-                                eprintln!("sound: {}", problem.as_deref().unwrap_or("listening"));
-                                let _ = trouble.send(Event::Deaf(problem.is_some()));
-                            });
+                            sound::listen(only, &s.gate, &s.hearing, send);
                         });
                     }
                     if let Some(thread) = loading.take() {
@@ -655,7 +721,7 @@ fn panel(only: Option<u32>, runtime: tokio::runtime::Runtime) -> Result<()> {
                                 show(serde_json::json!({ "state": if now { "paused" } else { "on" } }));
                             }
                             // A second start. While it is paused the panel says so already.
-                            if let Ok(Opened { say, .. }) = opened_again.try_recv() && !paused {
+                            if let Ok(Soon::Say(_, say)) = asked_soon.try_recv() && !paused {
                                 open = Some(Instant::now());
                                 show(serde_json::json!({ "state": say }));
                             }
@@ -683,7 +749,7 @@ fn panel(only: Option<u32>, runtime: tokio::runtime::Runtime) -> Result<()> {
                         eprintln!("{:7.2}  ready", start.elapsed().as_secs_f32());
                     }
                     let Some(ears) = speech.take() else { return };
-                    speech = Live::new(Sheet::new(facts), model, ears, (shared.gate.clone(), begun), handle.clone(), tx.clone(), show.clone()).run(&rx, &opened_again);
+                    speech = Live::new(Sheet::new(facts), model, ears, (shared.gate.clone(), begun), shared.hearing.clone(), handle.clone(), tx.clone(), show.clone()).run(&rx, &asked_soon);
                     connections.abort();
                 }
             });

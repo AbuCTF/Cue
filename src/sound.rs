@@ -1,6 +1,8 @@
 //! What the computer plays, as 16 kHz mono. Either everything, or only one app and the processes it started.
 
+use crate::apps::{App, Running};
 use crate::speech::RATE;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -12,6 +14,9 @@ use windows::core::{IUnknown, Interface, Ref, Result, implement};
 
 pub const BLOCK: usize = RATE * 80 / 1000;
 const QUIET: Duration = Duration::from_millis(250);
+
+/// The loop below never pauses that long by itself, so the PC was asleep. An hour of that must not be filled with an hour of silence.
+const ASLEEP: Duration = Duration::from_secs(5);
 
 #[derive(PartialEq, Clone, Copy, Debug)]
 pub enum Now {
@@ -45,9 +50,40 @@ impl Gate {
     }
 }
 
-/// Listens until `send` returns false. Reports trouble through `lost` and keeps trying.
+/// Whether Cue hears the call. The panel and the menu both read it here.
+#[derive(Default)]
+pub struct Hearing(Mutex<Option<(Instant, Option<String>)>>); // since when it hears nothing, and the app's name if that has closed
+
+/// A change of speaker takes about half a second, and nobody needs to know.
+const PATIENCE: Duration = Duration::from_secs(2);
+
+impl Hearing {
+    /// With the app's name if it has closed. For any other failure it counts only once it has lasted.
+    pub fn lost(&self, closed: Option<String>) {
+        let mut now = self.0.lock().unwrap();
+        if now.as_ref().is_none_or(|(_, before)| *before != closed) {
+            *now = Some((Instant::now(), closed));
+        }
+    }
+
+    pub fn found(&self) {
+        *self.0.lock().unwrap() = None;
+    }
+
+    /// Nothing if it hears the call, otherwise the app's name if that is the reason.
+    pub fn deaf(&self) -> Option<Option<String>> {
+        self.deaf_at(Instant::now())
+    }
+
+    fn deaf_at(&self, now: Instant) -> Option<Option<String>> {
+        let state = self.0.lock().unwrap();
+        state.as_ref().filter(|(since, closed)| closed.is_some() || now.duration_since(*since) >= PATIENCE).map(|(_, closed)| closed.clone())
+    }
+}
+
+/// Listens until `send` returns false. If it can't, it says so in `hearing` and keeps trying, but never listens to anything else instead.
 /// Records only while the gate is on. `send` gets the number of the stretch that the sound is from.
-pub fn listen(only: Option<u32>, gate: &Gate, mut send: impl FnMut(u32, Vec<f32>) -> bool, lost: impl Fn(Option<String>)) {
+pub fn listen(only: Option<App>, gate: &Gate, hearing: &Hearing, mut send: impl FnMut(u32, Vec<f32>) -> bool) {
     // SAFETY: called once on a thread of its own.
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -59,26 +95,36 @@ pub fn listen(only: Option<u32>, gate: &Gate, mut send: impl FnMut(u32, Vec<f32>
             waiting.clear();
         }
         if Gate::during(stretch) != Now::On {
+            hearing.found(); // what was wrong before a pause says nothing about afterwards
             std::thread::sleep(Duration::from_millis(50));
             continue;
         }
-        match capture(only, gate, stretch, &mut waiting, &mut |x| send(stretch, x), &lost) {
-            Ok(true) => continue,
-            Ok(false) => return,
-            Err(e) => lost(Some(e.message())),
-        }
+        let app = only.as_ref().map(|a| (a, a.running()));
+        let ended = match &app {
+            Some((_, None)) => true,
+            _ => {
+                let process = app.as_ref().and_then(|a| a.1.as_deref());
+                match capture(process, gate, stretch, &mut waiting, &mut |x| send(stretch, x), hearing) {
+                    Ok(true) => continue,
+                    Ok(false) => return,
+                    Err(e) => eprintln!("sound: {}", e.message()),
+                }
+                process.is_some_and(Running::ended)
+            }
+        };
+        hearing.lost(app.filter(|_| ended).map(|(a, _)| a.name.clone()));
         std::thread::sleep(Duration::from_millis(500));
     }
 }
 
 /// Ends with true when the stretch is over, and with false when nobody listens any more.
-fn capture(only: Option<u32>, gate: &Gate, stretch: u32, waiting: &mut Vec<f32>, send: &mut impl FnMut(Vec<f32>) -> bool, lost: &impl Fn(Option<String>)) -> Result<bool> {
+fn capture(only: Option<&Running>, gate: &Gate, stretch: u32, waiting: &mut Vec<f32>, send: &mut impl FnMut(Vec<f32>) -> bool, hearing: &Hearing) -> Result<bool> {
     let format = WAVEFORMATEX { wFormatTag: 3, nChannels: 1, nSamplesPerSec: RATE as u32, nAvgBytesPerSec: RATE as u32 * 4, nBlockAlign: 4, wBitsPerSample: 32, cbSize: 0 };
     let flags = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
     // SAFETY: plain COM calls on objects this function owns. Each buffer is read before it is released.
     unsafe {
         let (client, device) = match only {
-            Some(pid) => (app_client(pid)?, None),
+            Some(process) => (app_client(process.id)?, None),
             None => {
                 let id = output_id()?;
                 let all: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
@@ -89,10 +135,14 @@ fn capture(only: Option<u32>, gate: &Gate, stretch: u32, waiting: &mut Vec<f32>,
             &format, None)?;
         let reader: IAudioCaptureClient = client.GetService()?;
         client.Start()?;
-        lost(None);
-        let (mut last, mut looked) = (Instant::now(), Instant::now());
+        eprintln!("sound: listening");
+        let (mut last, mut looked, begun, mut works) = (Instant::now(), Instant::now(), Instant::now(), false);
         loop {
             std::thread::sleep(Duration::from_millis(10));
+            if last.elapsed() > ASLEEP {
+                waiting.clear();
+                return Err(windows::core::Error::new(AUDCLNT_E_DEVICE_INVALIDATED, "The PC was asleep"));
+            }
             if gate.stretch() != stretch {
                 client.Stop()?;
                 return Ok(true);
@@ -108,6 +158,11 @@ fn capture(only: Option<u32>, gate: &Gate, stretch: u32, waiting: &mut Vec<f32>,
                 reader.ReleaseBuffer(frames)?;
                 last = Instant::now();
             }
+            // Not at once: a recording that starts and breaks off again and again is still a failure.
+            if !works && begun.elapsed() > QUIET {
+                works = true;
+                hearing.found();
+            }
             // Windows sends nothing while nothing plays. Silence matters here, because a pause ends a question.
             // On a busy PC sound can come late, and silence put in too early would cut words in half.
             if last.elapsed() > QUIET {
@@ -119,6 +174,10 @@ fn capture(only: Option<u32>, gate: &Gate, stretch: u32, waiting: &mut Vec<f32>,
                     client.Stop()?;
                     return Ok(false);
                 }
+            }
+            // Windows only gives silence once the app has closed, so this has to look.
+            if only.is_some_and(Running::ended) {
+                return Err(windows::core::Error::new(AUDCLNT_E_DEVICE_INVALIDATED, "The app has closed"));
             }
             // Headphones plugged in or a new default speaker: start again there.
             if looked.elapsed() > Duration::from_secs(2) {
@@ -188,6 +247,21 @@ unsafe fn app_client(pid: u32) -> Result<IAudioClient> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_closed_app_counts_at_once_and_a_short_failure_never() {
+        let (hearing, zoom) = (Hearing::default(), Some("Zoom".to_string()));
+        let later = |ms| Instant::now() + Duration::from_millis(ms);
+        assert_eq!(hearing.deaf(), None);
+        hearing.lost(None);
+        std::thread::sleep(Duration::from_millis(20));
+        hearing.lost(None); // still the same failure, so the time goes on
+        assert_eq!((hearing.deaf_at(later(1900)), hearing.deaf_at(later(1990))), (None, Some(None)));
+        hearing.lost(zoom.clone());
+        assert_eq!(hearing.deaf(), Some(zoom));
+        hearing.found();
+        assert_eq!(hearing.deaf_at(later(9000)), None);
+    }
 
     #[test]
     fn every_change_begins_a_stretch_of_its_own() {

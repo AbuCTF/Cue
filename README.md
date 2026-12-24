@@ -21,6 +21,8 @@ Early version, Windows only, in English.
 | --- | --- |
 | Ctrl Alt Enter | Answer now, and again for more |
 | Ctrl Alt Backspace | Where was I |
+| Ctrl Alt G | Copy the answer. It stays out of the clipboard history |
+| Ctrl Alt Down, Up | Fainter, stronger |
 | Ctrl Alt Esc | Turn Cue off, or on again |
 
 Tell the others when their words are transcribed. In many places you have to.
@@ -55,4 +57,4 @@ To run it, put `WebView2Loader.dll` and the folder `models/` from a release next
 
 ## License
 
-MIT. The typeface is Hanken Grotesk, under the SIL Open Font License. The speech model has its own license from NVIDIA.
+MIT. The typeface is Source Serif 4, under the SIL Open Font License. The speech model has its own license from NVIDIA.

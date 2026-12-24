@@ -14,7 +14,8 @@ for (let i = 0; !log().includes("sound: listening"); i++) { if (i > 300) stop("C
 const off = process.argv[2] === "off"; if (!off) writeFileSync(root + "/target/go", ""); const go = Date.now();
 for (let i = 0; !/^ *[0-9.]+ +ready/m.test(log()); i++) { if (i > 600) stop("the speech model was never loaded"); await Bun.sleep(20); }
 const ready = Date.now() - go; if (!off) if (Date.now() - go < 9200) await Bun.sleep(9200 - (Date.now() - go)); // the question starts 6 s in and takes 3.5 s
-const after = (from: number) => log().slice(from).split("\n").filter((l) => /heard:|"state":"(ask|answer|unknown|figure|more|offline|nosound|problem)"/.test(l));
+// That the player has closed is no sign of old sound, so "nosound" with its name doesn't count.
+const after = (from: number) => log().slice(from).split("\n").filter((l) => /heard:|"state":"(ask|answer|unknown|figure|more|offline|nosound|problem)"/.test(l) && !/"app":"[^"]+","state":"nosound"/.test(l));
 if (off) {
   // The whole question is played while Cue is off.
   await Bun.sleep(1500); await menu(`__TAURI__.core.invoke("menu", { what: "off" })`); const from = log().length; await Bun.sleep(300); writeFileSync(root + "/target/go", ""); await Bun.sleep(13000);

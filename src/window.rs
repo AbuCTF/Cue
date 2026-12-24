@@ -36,6 +36,7 @@ struct State {
     moved: bool, // not wanted because the screen changed, not because the person hid it
     screen: String, // the display's name, or empty for the main one
     call: Option<Monitors>, // where the panel was when the call began, or when it was last brought back
+    typing: bool, // a setup screen is up: it can be clicked and typed into
     changes: u32,
 }
 
@@ -52,12 +53,14 @@ static OTHER: AtomicIsize = AtomicIsize::new(0);
 impl Panel {
     /// Takes over a window that has never been shown. Called on the thread that made it.
     pub fn new(hwnd: HWND, screen: String) -> Self {
-        let state: &'static _ = Box::leak(Box::new(Mutex::new(State { size: (122, 5), room: ROOM, wanted: true, moved: false, screen, call: None, changes: 0 })));
+        let state: &'static _ = Box::leak(Box::new(Mutex::new(State { size: (122, 5), room: ROOM, wanted: true, moved: false, screen, call: None, typing: false, changes: 0 })));
         // SAFETY: plain calls on a window this app owns. The state is never freed, so `on_message` can always read it.
         unsafe {
             let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let more = (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST).0 as isize;
+            // Layered from the start and always solid, because only a layered window can let the mouse through. The page's own see-through parts stay.
+            let more = AWAY | (WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST).0 as isize;
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (style | more) & !(WS_EX_APPWINDOW.0 as isize));
+            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
             let _ = SetWindowSubclass(hwnd, Some(on_message), 1, &raw const *state as usize);
         }
         Self { hwnd: hwnd.0 as isize, state }
@@ -79,16 +82,10 @@ impl Panel {
         HWND(self.hwnd as *mut _)
     }
 
-    /// Setup screens need the keyboard once they are clicked. During a call the panel can never take it.
+    /// Setup screens can be clicked, and need the keyboard then. During a call the panel can never take it, and the mouse passes through.
     pub fn typing(&self, on: bool) {
-        // SAFETY: plain calls on a window this app owns.
-        unsafe {
-            let style = GetWindowLongPtrW(self.hwnd(), GWL_EXSTYLE);
-            let no = WS_EX_NOACTIVATE.0 as isize;
-            let next = if on { style & !no } else { style | no };
-            if next != style {
-                SetWindowLongPtrW(self.hwnd(), GWL_EXSTYLE, next);
-            }
+        if self.state.lock().unwrap().typing != on {
+            self.change(false, |s| s.typing = on);
         }
     }
 
@@ -209,6 +206,9 @@ fn place(hwnd: HWND, state: &Mutex<State>, mut raise: bool) {
         let mut s = state.lock().unwrap().clone();
         let exposed = exposed();
         if s.wanted && !exposed && s.moved() {
+            if waking() {
+                return hide(hwnd); // `check` looks again
+            }
             if !stay_away(state, s.changes) {
                 continue;
             }
@@ -232,7 +232,23 @@ fn stay_away(state: &Mutex<State>, seen: u32) -> bool {
     s.changes == seen
 }
 
+/// How the panel is during a call: it never takes the keyboard, and whatever the mouse, a finger or a pen does goes to the window behind it.
+const AWAY: isize = (WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0) as isize;
+
+/// Looked at every time the panel is placed, so nothing that changes the window's style can undo it for long.
+fn stay_out(hwnd: HWND, out: bool) {
+    // SAFETY: plain calls on a window this app owns.
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let next = if out { style | AWAY } else { style & !AWAY };
+        if next != style {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+        }
+    }
+}
+
 fn place_once(hwnd: HWND, s: &State, raise: bool, exposed: bool) {
+    stay_out(hwnd, !s.typing);
     if !s.wanted || exposed || !private(hwnd) {
         return hide(hwnd);
     }
@@ -405,6 +421,35 @@ fn remember_front() {
     }
 }
 
+/// When the PC last woke up.
+static WOKE: Mutex<Option<Instant>> = Mutex::new(None);
+/// Not told to `woke` yet.
+static AWAKE: AtomicBool = AtomicBool::new(false);
+
+/// After sleep the monitors come back one by one. Until then another main screen doesn't count as a change, but nothing is shown on it.
+const WAKING: Duration = Duration::from_secs(20);
+
+fn waking() -> bool {
+    WOKE.lock().unwrap().is_some_and(|t| t.elapsed() < WAKING)
+}
+
+fn wake_up() {
+    *WOKE.lock().unwrap() = Some(Instant::now());
+    AWAKE.store(true, Relaxed);
+}
+
+/// True once after the PC was asleep. Windows announces that, but not on every PC, so `asleep` says whether the caller itself stood still.
+pub fn woke(panel: &Panel, asleep: bool) -> bool {
+    if asleep && !waking() {
+        wake_up();
+    }
+    let woke = AWAKE.swap(false, Relaxed);
+    if woke {
+        panel.change(false, |_| {}); // placed again, and with that the hiding from capture is set and read back
+    }
+    woke
+}
+
 /// Called a few times a second, because nothing announces every duplicate.
 pub fn watch(panel: &Panel, menu: &Menu) {
     remember_front();
@@ -438,6 +483,8 @@ unsafe extern "system" fn on_message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 hide(hwnd);
                 close_picker();
             }
+            // It can come twice for one sleep: at first by itself, and again once somebody touches the PC.
+            WM_POWERBROADCAST if state != 0 && [PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND].contains(&(wp.0 as u32)) && !waking() => wake_up(),
             // The display's scaling was changed. Tauri picks a size of its own, and once it is done the panel is placed again.
             WM_DPICHANGED if state != 0 => _ = PostMessageW(Some(hwnd), PLACE, WPARAM(0), LPARAM(0)),
             WM_NCDESTROY => _ = RemoveWindowSubclass(hwnd, Some(on_message), id),
@@ -727,6 +774,12 @@ fn moved(then: &Option<String>, now: &Option<String>, changed: bool) -> bool {
 /// For tests, which must not touch the displays: act as if Windows said that they are duplicated, or that the main monitor is another one.
 static PRETEND_COPIED: AtomicBool = AtomicBool::new(false);
 static PRETEND_MOVED: AtomicBool = AtomicBool::new(false);
+
+/// Tells the panel what Windows tells every window when the PC wakes up.
+pub fn pretend_woke(panel: &Panel) {
+    // SAFETY: a plain call on a window this app owns.
+    let _ = unsafe { SendNotifyMessageW(panel.hwnd(), WM_POWERBROADCAST, WPARAM(PBT_APMRESUMEAUTOMATIC as usize), LPARAM(0)) };
+}
 
 /// Switches one of them on or off. A release build never looks at them.
 pub fn pretend(panel: &Panel, moved: bool) {

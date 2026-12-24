@@ -1,0 +1,7 @@
+Speech model: nemotron-speech-streaming-en-0.6b by NVIDIA, converted to ONNX with 8-bit weights by the sherpa-onnx project.
+Licensed by NVIDIA Corporation under the NVIDIA Open Model License
+
+onnxruntime.dll: Microsoft, MIT
+sherpa-onnx-c-api.dll: the sherpa-onnx project, Apache License 2.0
+WebView2Loader.dll: Microsoft, from the WebView2 SDK
+Rust packages in Cue.exe: see rust-packages.txt

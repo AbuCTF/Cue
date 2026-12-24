@@ -2,7 +2,7 @@
 
 use crate::facts::{Reply, Sheet};
 use crate::model::{Model, NO_CONNECTION};
-use crate::sound::{Gate, Now};
+use crate::sound::{Gate, Hearing, Now};
 use crate::speech::{RATE, Speech};
 use serde_json::{Value, json};
 use std::sync::{Arc, mpsc};
@@ -18,15 +18,26 @@ const STILL: f32 = 0.9; // no new words for this long counts as a pause too, for
 const FAINT: f32 = 0.006; // loudness below this is quiet
 const STAY: Duration = Duration::from_secs(25);
 const GLANCE: Duration = Duration::from_secs(6); // for notes such as Paused
+const COPIED: Duration = Duration::from_millis(1500);
 pub const BRIEF: Duration = Duration::from_secs(3); // for "Listening" and the line after a second start
 const TRIES: u32 = 8;
 
-pub const KEYS: [(&str, &str); 3] = [("Turn Cue off or on", "Ctrl Alt Esc"), ("Answer, or more", "Ctrl Alt Enter"), ("Where was I", "Ctrl Alt Backspace")];
+/// What they do, and how they are called. Only keys that a small keyboard without F keys, Home and End has too.
+pub const KEYS: [(&str, &str); 6] = [
+    ("Turn Cue off or on", "Ctrl Alt Esc"),
+    ("Answer, or more", "Ctrl Alt Enter"),
+    ("Where was I", "Ctrl Alt Backspace"),
+    ("Copy the answer", "Ctrl Alt G"),
+    ("Fainter", "Ctrl Alt Down"),
+    ("Stronger", "Ctrl Alt Up"),
+];
 
-/// The panel came back at this moment, and says why: "open" after a second start, "paused" or "on". It doesn't wait behind the sound that has piled up, so it has a channel of its own.
-pub struct Opened {
-    pub at: Instant,
-    pub say: &'static str,
+/// What doesn't wait behind the sound that has piled up, so it has a channel of its own. With the moment it was asked for.
+pub enum Soon {
+    /// The panel came back, and says why: "open" after a second start, "paused" or "on".
+    Say(Instant, &'static str),
+    /// Copy what is up, or the last answer, with this function.
+    Copy(Instant, fn(&str) -> bool),
 }
 
 /// Turns sound into words.
@@ -56,8 +67,6 @@ pub enum Event {
     Back,
     /// The gate has changed: paused, listening again, or back to the setup screens. Only wakes the loop, which looks at the gate itself.
     Turned,
-    /// The sound can't be recorded, or can again.
-    Deaf(bool),
     Keys,
 }
 
@@ -85,6 +94,7 @@ enum Screen {
     More,
     Note,
     Brief,
+    Deaf,
     Other,
 }
 
@@ -98,6 +108,8 @@ pub struct Live<F: FnMut(Value), E: Ears = Speech> {
     show: F,
     gate: Arc<Gate>,
     stretch: u32, // the one that everything here belongs to
+    hearing: Arc<Hearing>,
+    deaf: Option<Option<String>>, // what `hearing` said last. Always nothing while paused
     speech: E,
     text: String,
     before: String,
@@ -111,23 +123,25 @@ pub struct Live<F: FnMut(Value), E: Ears = Speech> {
     wants_more: bool,
     screen: Screen,
     since: Instant,
+    view: Value, // the one that belongs to `screen`
+    copied: Option<Instant>, // since when a note about copying covers it
 }
 
 impl<F: FnMut(Value), E: Ears> Live<F, E> {
-    pub fn new(sheet: Sheet, model: Arc<Model>, speech: E, gate: (Arc<Gate>, u32), runtime: tokio::runtime::Handle, tx: mpsc::Sender<Event>, show: F) -> Self {
+    pub fn new(sheet: Sheet, model: Arc<Model>, speech: E, gate: (Arc<Gate>, u32), hearing: Arc<Hearing>, runtime: tokio::runtime::Handle, tx: mpsc::Sender<Event>, show: F) -> Self {
         Self {
             answer_prompt: format!("{ANSWER}{}", sheet.text).into(),
             longer_prompt: format!("{LONGER}{}", sheet.text).into(),
-            sheet, model, runtime, tx, show, speech, gate: gate.0, stretch: gate.1,
+            sheet, model, runtime, tx, show, speech, gate: gate.0, stretch: gate.1, hearing, deaf: None,
             text: String::new(), before: String::new(), quiet: 0.0, still: 0.0, tries: 0,
             next_id: u64::from(gate.1) << 32, // a late reply from an earlier call never fits a question of this one
             draft: None, waiting: None, answer: None, wants_more: false,
-            screen: Screen::Rest, since: Instant::now(),
+            screen: Screen::Rest, since: Instant::now(), view: json!({ "state": "rest" }), copied: None,
         }
     }
 
     /// Runs until the person goes back to setup, and hands back the listener for the next time.
-    pub fn run(mut self, rx: &mpsc::Receiver<Event>, opened: &mpsc::Receiver<Opened>) -> Option<E> {
+    pub fn run(mut self, rx: &mpsc::Receiver<Event>, soon: &mpsc::Receiver<Soon>) -> Option<E> {
         loop {
             let event = rx.recv_timeout(Duration::from_millis(200));
             // Before every single event, so a pause never waits behind sound that has piled up.
@@ -135,10 +149,20 @@ impl<F: FnMut(Value), E: Ears> Live<F, E> {
             if now != self.stretch {
                 self.stretch = now;
                 self.forget();
+                self.deaf = self.deaf_now();
                 match Gate::during(now) {
                     Now::Off => return Some(self.speech),
+                    Now::On if self.deaf.is_some() => self.settle(),
                     Now::On => self.put(Screen::Brief, json!({ "state": "on" })), // only after a pause: a call begins with the gate already on
                     Now::Paused => self.put(Screen::Note, json!({ "state": "paused" })),
+                }
+            }
+            // Shown when it changes, not again and again. An answer keeps its time, and `rest` comes to it afterwards.
+            let deaf = self.deaf_now();
+            if deaf != self.deaf {
+                self.deaf = deaf;
+                if [Screen::Rest, Screen::Ask, Screen::Brief, Screen::Deaf].contains(&self.screen) {
+                    self.settle();
                 }
             }
             match event {
@@ -146,13 +170,25 @@ impl<F: FnMut(Value), E: Ears> Live<F, E> {
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => return None,
             }
-            while let Ok(Opened { at, say }) = opened.try_recv() {
-                if let Some(screen) = says(self.screen, at.elapsed(), say) {
-                    self.put(screen, json!({ "state": say }));
+            while let Ok(soon) = soon.try_recv() {
+                match soon {
+                    Soon::Say(at, say) => {
+                        if let Some(screen) = says(self.screen, at.elapsed(), say) {
+                            self.put(screen, json!({ "state": say }));
+                        }
+                    }
+                    // If that was long ago, the person may have copied something else since.
+                    Soon::Copy(at, write) if at.elapsed() < BRIEF => self.copy(write),
+                    Soon::Copy(..) => {}
                 }
             }
+            if self.copied.take_if(|t| t.elapsed() > COPIED).is_some() {
+                let mut view = self.view.clone();
+                view["again"] = true.into(); // so it isn't raised a second time
+                (self.show)(view);
+            }
             let stay = match self.screen {
-                Screen::Rest => continue,
+                Screen::Rest | Screen::Deaf => continue,
                 Screen::Note => GLANCE,
                 Screen::Brief => BRIEF,
                 Screen::More => STAY * 3,
@@ -174,13 +210,27 @@ impl<F: FnMut(Value), E: Ears> Live<F, E> {
     }
 
     fn put(&mut self, screen: Screen, view: Value) {
-        (self.screen, self.since) = (screen, Instant::now());
+        (self.screen, self.since, self.copied) = (screen, Instant::now(), None);
+        self.view = view.clone();
         (self.show)(view);
     }
 
+    fn deaf_now(&self) -> Option<Option<String>> {
+        (Gate::during(self.stretch) == Now::On).then(|| self.hearing.deaf()).flatten()
+    }
+
+    /// Nothing to show, unless Cue can't hear the call. Then that stays up for as long as it lasts.
     fn rest(&mut self) {
-        if self.screen != Screen::Rest {
-            self.put(Screen::Rest, json!({ "state": "rest" }));
+        if self.screen != if self.deaf.is_some() { Screen::Deaf } else { Screen::Rest } {
+            self.settle();
+        }
+    }
+
+    fn settle(&mut self) {
+        match &self.deaf {
+            Some(Some(app)) => self.put(Screen::Deaf, json!({ "state": "nosound", "app": app })),
+            Some(None) => self.put(Screen::Deaf, json!({ "state": "nosound" })),
+            None => self.put(Screen::Rest, json!({ "state": "rest" })),
         }
     }
 
@@ -207,9 +257,6 @@ impl<F: FnMut(Value), E: Ears> Live<F, E> {
             }
             Event::More => self.more(),
             Event::Back => self.back(),
-            // One from before a pause must not cover it. If the sound is still missing afterwards, it is reported again.
-            Event::Deaf(true) if Gate::during(self.stretch) == Now::On => self.put(Screen::Other, json!({ "state": "nosound" })),
-            Event::Deaf(_) => {}
             Event::Keys => {
                 let keys: Vec<Value> = KEYS.iter().map(|(does, keys)| json!({ "does": does, "keys": keys })).collect();
                 self.put(Screen::Other, json!({ "state": "keys", "keys": keys }));
@@ -354,6 +401,14 @@ impl<F: FnMut(Value), E: Ears> Live<F, E> {
         }
     }
 
+    /// The note covers what is up only for a moment, and nothing else changes: the view keeps its time, and a newer one takes over at once.
+    fn copy(&mut self, write: fn(&str) -> bool) {
+        let text = plain(&self.view).or_else(|| self.answer.as_ref().map(|a| with_source(&a.line, &a.source)));
+        let line = text.map_or("Nothing to copy yet", |text| if write(&text) { "Copied" } else { "Couldn’t copy" });
+        self.copied = Some(Instant::now());
+        (self.show)(json!({ "state": "copied", "line": line }));
+    }
+
     fn back(&mut self) {
         let Some(a) = &self.answer else { return };
         let (line, next) = match a.points.get(a.at) {
@@ -363,6 +418,22 @@ impl<F: FnMut(Value), E: Ears> Live<F, E> {
         let view = json!({ "state": "lost", "line": line, "next": next.map(|p| &p.0), "source": a.source });
         self.put(Screen::Other, view);
     }
+}
+
+/// The sentence and where it is from, in one line, so it can be pasted anywhere. None for a view that holds no answer.
+fn plain(view: &Value) -> Option<String> {
+    let of = match view["state"].as_str()? {
+        "answer" | "unknown" | "lost" => view,
+        "more" => &view["points"][view["at"].as_u64()? as usize],
+        _ => return None,
+    };
+    let say = |v: &Value| Some(with_source(v["line"].as_str().or(v["text"].as_str())?, v["source"].as_str().unwrap_or_default()));
+    let first = say(of)?;
+    Some(say(&of["also"]).map_or(first.clone(), |second| format!("{first} {second}"))) // two questions in one have two answers
+}
+
+fn with_source(line: &str, source: &str) -> String {
+    if source.is_empty() { line.into() } else { format!("{line} ({source})") }
 }
 
 /// How a panel that came back says why. Never over something that is showing, and not late.
@@ -415,19 +486,26 @@ mod tests {
     /// Runs a call on what is in the queue, then leaves it. Returns how often something was heard, the views, and how many questions were made.
     /// The runtime runs only after a pause, for the moment that a question needs to notice it. So nothing is really sent.
     fn call(gate: &Arc<Gate>, begun: u32, pause_at: usize, queue: Vec<Event>) -> (usize, Vec<String>, usize) {
+        call_with(gate, begun, pause_at, queue, vec![], Arc::default(), || std::thread::sleep(Duration::from_millis(500)))
+    }
+
+    /// The same, and does something else meanwhile. It is over when that is.
+    fn call_with(gate: &Arc<Gate>, begun: u32, pause_at: usize, queue: Vec<Event>, soon: Vec<Soon>, hearing: Arc<Hearing>, meanwhile: impl FnOnce() + Send + 'static) -> (usize, Vec<String>, usize) {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let (heard, views) = (Arc::default(), Arc::<std::sync::Mutex<Vec<String>>>::default());
         let (tx, rx) = mpsc::channel();
         queue.into_iter().for_each(|e| tx.send(e).unwrap());
         let (end, wake) = (gate.clone(), tx.clone());
         let leave = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(500));
+            meanwhile();
             end.set(Now::Off);
             let _ = wake.send(Event::Turned);
         });
         let ears = Fake { heard: Arc::clone(&heard), pause_at, gate: gate.clone(), views: views.clone() };
-        let live = Live::new(Sheet::new(vec![]), Model::new("made-up".into()).unwrap(), ears, (gate.clone(), begun), runtime.handle().clone(), tx, |v| views.lock().unwrap().push(v["state"].as_str().unwrap().to_string()));
-        assert!(live.run(&rx, &mpsc::channel().1).is_some());
+        let live = Live::new(Sheet::new(vec![]), Model::new("made-up".into()).unwrap(), ears, (gate.clone(), begun), hearing, runtime.handle().clone(), tx, |v| views.lock().unwrap().push(format!("{} {}", v["state"].as_str().unwrap(), v["app"].as_str().unwrap_or_default()).trim().to_string()));
+        let (ask, asked) = mpsc::channel();
+        soon.into_iter().for_each(|s| ask.send(s).unwrap());
+        assert!(live.run(&rx, &asked).is_some());
         leave.join().unwrap();
         if pause_at > 0 {
             runtime.block_on(async { tokio::time::sleep(Duration::from_millis(30)).await });
@@ -437,6 +515,23 @@ mod tests {
 
     fn pile(stretch: u32) -> Vec<Event> {
         (0..200).map(|_| Event::Sound(stretch, vec![0.0; 1280])).collect()
+    }
+
+    #[test]
+    fn a_call_that_cannot_be_heard_is_said_once_and_until_it_is_over() {
+        let wait = || std::thread::sleep(Duration::from_millis(500)); // the loop looks every 200 ms
+        let (gate, hearing) = (Arc::new(Gate::new()), Arc::new(Hearing::default()));
+        let seen = |queue: Vec<Event>, meanwhile: Box<dyn FnOnce() + Send>| call_with(&gate, gate.set(Now::On), 0, queue, vec![], hearing.clone(), meanwhile).1;
+
+        // At rest: at once, only once however often it is reported, and gone as soon as the app is back.
+        let h = hearing.clone();
+        assert_eq!(seen(vec![], Box::new(move || { (0..5).for_each(|_| { h.lost(Some("Zoom".into())); wait() }); h.found(); wait() })), ["nosound Zoom", "rest"]);
+        // Something else is showing: it stays, also when the app comes back.
+        let h = hearing.clone();
+        assert_eq!(seen(vec![Event::Keys], Box::new(move || { wait(); h.lost(Some("Zoom".into())); wait(); h.found(); wait() })), ["keys"]);
+        // Paused wins, and afterwards it is still true.
+        let (h, g) = (hearing.clone(), gate.clone());
+        assert_eq!(seen(vec![], Box::new(move || { g.set(Now::Paused); wait(); h.lost(Some("Zoom".into())); wait(); g.set(Now::On); wait() })), ["paused", "nosound Zoom"]);
     }
 
     #[test]
@@ -450,7 +545,7 @@ mod tests {
         let begun = gate.set(Now::On);
         gate.set(Now::Paused);
         let mut queue = pile(begun);
-        queue.extend([Event::Turned, Event::Deaf(true), Event::More]);
+        queue.extend([Event::Turned, Event::More]);
         assert_eq!(call(&gate, begun, 0, queue), (0, vec!["paused".to_string()], 0));
 
         // Paused while a piece of it is being worked through, also the one that completes a question. At 100 whole questions are over.
@@ -476,6 +571,37 @@ mod tests {
         queue.extend((0..5).map(|_| Event::Sound(again, vec![0.0; 1280])));
         let (heard, views, _) = call(&gate, begun, 0, queue);
         assert_eq!((heard, views[0].as_str()), (5, "on")); // and it says that it listens again
+    }
+
+    #[test]
+    fn what_is_up_is_copied_with_its_source() {
+        let text = |view| plain(&view);
+        assert_eq!(text(json!({ "state": "answer", "line": "Runway is 21 months.", "source": "deck" })).unwrap(), "Runway is 21 months. (deck)");
+        assert_eq!(text(json!({ "state": "unknown", "line": "I'll check that." })).unwrap(), "I'll check that.");
+        assert_eq!(text(json!({ "state": "lost", "line": "Burn is flat.", "next": "Later.", "source": "deck" })).unwrap(), "Burn is flat. (deck)");
+        let points = json!([{ "text": "One.", "source": "deck" }, { "text": "Two.", "source": "plan" }]);
+        assert_eq!(text(json!({ "state": "more", "points": points, "at": 1 })).unwrap(), "Two. (plan)");
+        assert_eq!(text(json!({ "state": "more", "points": [], "at": 0 })), None);
+        let two = json!({ "state": "answer", "line": "One.", "source": "deck", "also": { "line": "Two.", "source": "plan" } });
+        assert_eq!(text(two).unwrap(), "One. (deck) Two. (plan)");
+        // Never what the other side said, and no notes of Cue's own.
+        for view in [json!({ "state": "ask", "question": "How long?" }), json!({ "state": "rest" }), json!({ "state": "problem", "line": "No credit left" })] {
+            assert_eq!(text(view), None);
+        }
+    }
+
+    #[test]
+    fn a_note_about_copying_changes_nothing_else() {
+        let gate = Arc::new(Gate::new());
+        let begun = gate.set(Now::On);
+        let old = Instant::now().checked_sub(BRIEF).unwrap();
+        let nothing = || vec![Soon::Copy(Instant::now(), |_| panic!("there is nothing yet")), Soon::Copy(old, |_| panic!("too late"))];
+        let wait = || std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(call_with(&gate, begun, 0, vec![], nothing(), Arc::default(), wait).1, ["copied"]);
+        // It doesn't wait behind sound that has piled up, and a newer view takes over at once.
+        let begun = gate.set(Now::On);
+        let views = call_with(&gate, begun, 0, pile(begun), nothing(), Arc::default(), wait).1;
+        assert_eq!(views[..2], ["copied", "ask"], "{views:?}");
     }
 
     #[test]

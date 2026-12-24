@@ -20,7 +20,7 @@ try {
   const send = (method: string, params = {}) => new Promise<any>((r) => { open.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
   const run = async (e: string) => { const r = (await send("Runtime.evaluate", { expression: e, awaitPromise: true, returnByValue: true })).result; if (r?.exceptionDetails) throw new Error(e + ": " + r.exceptionDetails.exception?.description); return r?.result?.value; };
   await send("Page.enable");
-  await send("Page.addScriptToEvaluateOnNewDocument", { source: "window.acts=[];window.__TAURI__={core:{invoke(n,a){if(n==='act')acts.push(a.name+':'+a.value)}},event:{listen(n,f){window.view=(v)=>f({payload:v})}}}" });
+  await send("Page.addScriptToEvaluateOnNewDocument", { source: "window.acts=[];window.__TAURI__={core:{invoke(n,a){if(n==='act')acts.push(a.name+':'+a.value)}},event:{listen(n,f){window[n]=(v)=>f({payload:v})}}}" });
   await send("Emulation.setDeviceMetricsOverride", { width: 708, height: 700, deviceScaleFactor: 1, mobile: false });
   await send("Page.navigate", { url: `http://127.0.0.1:${server.port}/panel.html` });
   for (let i = 0; i < 50 && !(await run("!!window.view")); i++) await wait(100);
@@ -81,6 +81,25 @@ try {
   await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 }); await wait(40); await press(); await is("Tab and Enter during a call", (await chosen()) + (await acts()), "nothing");
   await show({}); await wait(300); await is("back on the files, chosen", await chosen(), "nothing");
   await show({ conflict: q(8) }); await focus(".foot button"); await press(); await acts(); await show({ comparing: true }); await run("view({state:'rest'});1"); await wait(40); await show({}); await is("a wish from before the call is forgotten, chosen", await chosen(), "nothing");
+
+  // The list of apps, before and during a call.
+  const app = (name: string, state = "playing") => ({ id: "id of " + name, name, state }), list = (chosen: string | null, ...apps: any[]) => run(`view(${JSON.stringify({ state: "listen", apps, chosen })});1`);
+  const middle = (sel: string) => run(`(r=>[r.x+r.width/2,r.y+r.height/2])(document.querySelector(${JSON.stringify("#panel .layer:not(.old) ")}+${JSON.stringify(sel)}).getBoundingClientRect())`);
+  const mouse = async (type: string, [x, y]: number[], n = 1) => { await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: n }); };
+  const clicked = async (at: number[], n = 1) => { await mouse("mousePressed", at, n); await mouse("mouseReleased", at, n); };
+  const answer = `view({state:'answer',line:'We have 21 months of runway.',source:'deck'});1`, row = "li:nth-child(3) button";
+  await show({ app: null }); await wait(500); const change = await middle(".from button");
+  await clicked(change); await is("Change", await acts(), "listen:"); await list(null, app("Zoom"), app("Chrome")); await clicked(change, 2); await is("the second half of a double click on Change", await acts(), "");
+  await wait(500); await clicked(await middle(row)); await is("a click on an app", await acts(), "app:id of Chrome");
+  await focus("li button"); await press(); await is("Enter on Everything", await acts(), "app:"); await clicked(await middle(".head button")); await is("Back", await acts(), "back:");
+  await show({ app: "Zoom" }); await focus(".from button"); await press(); await acts(); await list("id of Zoom", app("Zoom"), app("Chrome")); await is("opened with Enter, on the chosen app", await on(), "app:id of Zoom");
+  await list("id of Zoom", app("Zoom"), app("Chrome"), app("Teams")); await is("another app turns up", await on(), "app:id of Zoom");
+  // An answer comes just when somebody clicks an app: nothing may be sent.
+  for (const ms of [0, 30, 100, 200]) { await list(null, app("Zoom"), app("Chrome")); await wait(500); const at = await middle(row); await run(answer); await wait(ms); await clicked(at); await is(`a click ${ms} ms after an answer took the list's place`, await acts(), ""); }
+  await list(null, app("Zoom"), app("Chrome")); await wait(500); const at = await middle(row); await mouse("mousePressed", at); await run(answer); await mouse("mouseReleased", at); await is("pressed on the list, let go on the answer", await acts(), "");
+  await list(null, app("Zoom"), app("Chrome")); await wait(300); await focus(row); await run(answer); await press(); await is("Enter just after the answer", await acts(), "");
+  await run("solid(1);1"); await is("how much the panel hides", await run("document.getElementById('panel').style.getPropertyValue('--solid')"), "1");
+  await run(answer); await clicked(await middle(".big")); await is("a click on the answer", await acts(), "");
 } catch (e) { bad++; console.log("FAILED", e); }
 clearTimeout(stop); b.kill(); await b.exited; server.stop(true); await wait(500);
 try { rmSync(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 300 }); } catch {}

@@ -3,29 +3,35 @@
 //
 // { state: "rest" }
 // { state: "ask",     question }                          heard, answer on its way
-// { state: "answer",  line, detail, source, said }        said: how many words were already spoken
+// { state: "answer",  line, detail, source, also, said }  said: how many words were already spoken
+//                                                         also: { line, source }, the second answer if two things were asked
 // { state: "more",    points: [{ text, source }], at }    the longer answer
 // { state: "figure",  figure, line, source }
 // { state: "unknown", line }                              not in the files
 // { state: "offline" }                                    the answer could not be fetched
 // { state: "problem", line }                              the key was refused, no credit
-// { state: "nosound" }
-// { state: "lost",    line, next }                        where you were
+// { state: "nosound", app }                               app: the chosen app, if it has closed
+// { state: "lost",    line, next, also }                  where you were
 // { state: "paused" }
 // { state: "open" }                                       Cue was started a second time
 // { state: "on" }                                         Cue is back and listens
+// { state: "copied",  line }                              "Copied", or why not
 // { state: "key",     problem, busy }                     asks for the DeepInfra key
-// { state: "files",   files: [{ name, facts, problem }], comparing, failed, taken, conflict: { question, options: [{ id, value, source }], both, at, of } }
+// { state: "files",   files: [{ name, facts, problem }], comparing, failed, taken, app, conflict: { question, options: [{ id, value, source }], both, at, of } }
 //                                                         failed: true if comparing them failed, or a text that says why.
 //                                                         both: true if they may all be right. That button sends "pick" without an id
 //                                                         at, of: which question this is, from 1, and how many there are
 //                                                         taken: shortcuts that another app has, such as ["Ctrl Alt Enter"]
+//                                                         app: the only one Cue listens to. null: everything. Left out: this Windows has no choice
+// { state: "listen",  apps: [{ id, name, state }], chosen }  the list to choose from. state: "playing", "quiet" or "closed".
+//                                                         chosen: an id, or null for everything
 // { state: "keys",    keys: [{ does, keys, taken }] }     shortcuts. taken: true if another app has it
+// The event "solid" brings a number from 0 to 1: how much the panel hides of what is behind it.
 // Any of them can add one: true, which is the single line used in full screen.
 //
 // Words from the call and from files are only ever set as text, never as HTML.
 
-import { draw, update, box, keep, spoken } from "./looks/edge.js";
+import { draw, update, box, keep, spoken } from "./looks/light.js";
 
 const SETTLE = 480; // ms until a change of size has finished
 const panel = document.getElementById("panel");
@@ -38,7 +44,7 @@ export function show(view) {
   const key = JSON.stringify(same);
   let old = null;
   // The setup screens, and an answer that only gets a note, change in place. What is being read doesn't fade.
-  const still = panel.dataset.state === view.state && (["files", "key"].includes(view.state) || (view.state === "answer" && view.line === line));
+  const still = panel.dataset.state === view.state && (["files", "key", "listen"].includes(view.state) || (view.state === "answer" && view.line === line));
   if (key !== shown) {
     old = layer;
     layer = draw(view);
@@ -84,12 +90,14 @@ const app = window.__TAURI__;
 if (app) {
   onSize((w, h) => app.core.invoke("size", { w, h }));
   await app.event.listen("view", (e) => show(e.payload));
+  await app.event.listen("solid", (e) => panel.style.setProperty("--solid", e.payload));
 }
 
-// Buttons: "key" (with the key), "add", "remove" (with a file name), "pick" (with a fact id), "compare" (try again), "start".
+// Buttons: "key" (with the key), "add", "remove" (with a file name), "pick" (with a fact id), "compare" (try again), "start",
+// "listen" (open the list of apps), "app" (with its id, or empty for everything), "back".
 panel.addEventListener("click", (e) => {
   const b = e.target.closest("[data-act]");
-  if (!b || b.disabled || (["pick", "start"].includes(b.dataset.act) && e.detail > 1)) return; // a double click counts once, or it would answer the next question too
+  if (!b || b.disabled || e.detail > 1) return; // a double click counts once, or it would also press what comes next
   const input = b.parentElement.querySelector("input");
   app?.core.invoke("act", { name: b.dataset.act, value: b.dataset.value ?? input?.value ?? "" });
   if (input) input.value = "";
@@ -100,6 +108,6 @@ panel.addEventListener("keydown", (e) => {
 });
 
 // The window is sized from the text, so the text must already be in its own font.
-await Promise.all([400, 500].map((w) => document.fonts.load(`${w} 20px "Hanken Grotesk"`)));
+await Promise.all([400, 500, 600].map((w) => document.fonts.load(`${w} 20px "Source Serif 4"`)));
 show({ state: "rest" });
 app?.core.invoke("ready");

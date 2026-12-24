@@ -25,7 +25,7 @@ call:    sound.rs -> speech.rs -> live.rs -> model.rs (prompts/answer.txt) -> fa
 | `src/window.rs` | The panel and menu windows: hidden from capture, place, size, screens, full screen, the file picker |
 | `src/key.rs` | Saves the key encrypted by Windows, for this person on this PC |
 | `ui/panel.js` | Draws one view at a time and tells the app how big the panel is |
-| `ui/looks/edge.js`, `edge.css` | The Edge look. It can be swapped on its own |
+| `ui/looks/light.js`, `light.css` | The light look. It can be swapped on its own. The size of everything on the panel during a call follows from `--size` |
 | `ui/menu.*` | The menu of the icon next to the clock |
 | `prompts/` | What the model is told. Built into the program, so a change needs a build |
 
