@@ -18,15 +18,15 @@ const STILL: f32 = 0.9; // no new words for this long counts as a pause too, for
 const FAINT: f32 = 0.006; // loudness below this is quiet
 const STAY: Duration = Duration::from_secs(25);
 const GLANCE: Duration = Duration::from_secs(6); // for notes such as Paused
-pub const BRIEF: Duration = Duration::from_secs(3); // for the line after a second start
+pub const BRIEF: Duration = Duration::from_secs(3); // for "Listening" and the line after a second start
 const TRIES: u32 = 8;
 
-pub const KEYS: [(&str, &str); 3] = [("Answer, or more", "Ctrl Alt Home"), ("Where was I", "Ctrl Alt Enter"), ("Hide or show", "Ctrl Alt End")];
+pub const KEYS: [(&str, &str); 3] = [("Turn Cue off or on", "Ctrl Alt Esc"), ("Answer, or more", "Ctrl Alt Enter"), ("Where was I", "Ctrl Alt Backspace")];
 
-/// Cue was started a second time, at this moment. It doesn't wait behind the sound that has piled up, so it has a channel of its own.
+/// The panel came back at this moment, and says why: "open" after a second start, "paused" or "on". It doesn't wait behind the sound that has piled up, so it has a channel of its own.
 pub struct Opened {
     pub at: Instant,
-    pub paused: bool,
+    pub say: &'static str,
 }
 
 /// Turns sound into words.
@@ -137,7 +137,7 @@ impl<F: FnMut(Value), E: Ears> Live<F, E> {
                 self.forget();
                 match Gate::during(now) {
                     Now::Off => return Some(self.speech),
-                    Now::On => self.put(Screen::Rest, json!({ "state": "rest" })), // always, because "paused" may be up from before this loop
+                    Now::On => self.put(Screen::Brief, json!({ "state": "on" })), // only after a pause: a call begins with the gate already on
                     Now::Paused => self.put(Screen::Note, json!({ "state": "paused" })),
                 }
             }
@@ -146,9 +146,9 @@ impl<F: FnMut(Value), E: Ears> Live<F, E> {
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => return None,
             }
-            while let Ok(Opened { at, paused }) = opened.try_recv() {
-                if let Some((screen, state)) = already_open(self.screen, at.elapsed(), paused) {
-                    self.put(screen, json!({ "state": state }));
+            while let Ok(Opened { at, say }) = opened.try_recv() {
+                if let Some(screen) = says(self.screen, at.elapsed(), say) {
+                    self.put(screen, json!({ "state": say }));
                 }
             }
             let stay = match self.screen {
@@ -365,10 +365,9 @@ impl<F: FnMut(Value), E: Ears> Live<F, E> {
     }
 }
 
-/// What a second start shows. Never over something that is showing, and not late.
-/// A paused Cue says that it is paused, so nobody thinks that it is listening.
-fn already_open(screen: Screen, ago: Duration, paused: bool) -> Option<(Screen, &'static str)> {
-    (screen == Screen::Rest && ago < BRIEF).then_some(if paused { (Screen::Note, "paused") } else { (Screen::Brief, "open") })
+/// How a panel that came back says why. Never over something that is showing, and not late.
+fn says(screen: Screen, ago: Duration, say: &str) -> Option<Screen> {
+    (screen == Screen::Rest && ago < BRIEF).then_some(if say == "paused" { Screen::Note } else { Screen::Brief })
 }
 
 /// What the model is told.
@@ -475,19 +474,19 @@ mod tests {
         let again = gate.set(Now::On);
         queue.extend([Event::Turned, Event::Turned]);
         queue.extend((0..5).map(|_| Event::Sound(again, vec![0.0; 1280])));
-        assert_eq!(call(&gate, begun, 0, queue).0, 5);
+        let (heard, views, _) = call(&gate, begun, 0, queue);
+        assert_eq!((heard, views[0].as_str()), (5, "on")); // and it says that it listens again
     }
 
     #[test]
-    fn a_second_start_covers_nothing_and_never_hides_a_pause() {
+    fn a_panel_that_comes_back_covers_nothing() {
         let now = Duration::ZERO;
-        assert_eq!(already_open(Screen::Rest, now, false), Some((Screen::Brief, "open")));
-        assert_eq!(already_open(Screen::Rest, now, true), Some((Screen::Note, "paused")));
+        assert_eq!((says(Screen::Rest, now, "open"), says(Screen::Rest, now, "on")), (Some(Screen::Brief), Some(Screen::Brief)));
+        assert_eq!(says(Screen::Rest, now, "paused"), Some(Screen::Note));
         for showing in [Screen::Ask, Screen::Answer, Screen::More, Screen::Note, Screen::Brief, Screen::Other] {
-            assert_eq!(already_open(showing, now, false), None);
-            assert_eq!(already_open(showing, now, true), None);
+            assert_eq!((says(showing, now, "open"), says(showing, now, "paused")), (None, None));
         }
-        assert_eq!(already_open(Screen::Rest, BRIEF, false), None);
+        assert_eq!(says(Screen::Rest, BRIEF, "open"), None);
     }
 
     #[test]

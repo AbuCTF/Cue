@@ -19,9 +19,9 @@ Early version, Windows only, in English.
 
 | Keys | |
 | --- | --- |
-| Ctrl Alt Home | Answer now, and again for more |
-| Ctrl Alt Enter | Where was I |
-| Ctrl Alt End | Hide or show |
+| Ctrl Alt Enter | Answer now, and again for more |
+| Ctrl Alt Backspace | Where was I |
+| Ctrl Alt Esc | Turn Cue off, or on again |
 
 Tell the others when their words are transcribed. In many places you have to.
 

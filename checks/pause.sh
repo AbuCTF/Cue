@@ -1,11 +1,11 @@
 #!/bin/sh
 # A question is played while the speech model is still loading, and Pause is pressed before Cue has worked through it. After that nothing of it may be heard.
-# Then the same without the pause, as proof that the question would have been heard. Off every monitor, at 1% volume, hearing only the player. About 80 seconds.
+# Then the whole question while Cue is off. Then the same without either, as proof that the question would have been heard. Off every monitor, at 1% volume, hearing only the player. About two minutes.
 cd "$(dirname "$0")/.." || exit 1
 tasklist.exe //FI "IMAGENAME eq cue.exe" //NH | grep -qi "^cue.exe" && { echo "NOT RUN: another cue.exe is open"; exit 1; }
 bun checks/quiet.ts target/quiet1.wav checks/clips/03-runway.wav || exit 1
 failed=0
-for part in pause control; do
+for part in pause off control; do
   rm -f target/go target/player.txt target/pause.log
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File checks/play.ps1 "$(pwd -W)/target/quiet1.wav" "$(pwd -W)/target/player.txt" "$(pwd -W)/target/go" 60 & player=$!
   for i in $(seq 50); do [ -s target/player.txt ] && break; sleep 0.2; done

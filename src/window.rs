@@ -132,6 +132,11 @@ impl Panel {
         !self.state.lock().unwrap().wanted
     }
 
+    /// Whether the panel is really there, not only wanted.
+    pub fn seen(&self) -> bool {
+        shown(self.hwnd())
+    }
+
     /// True if Cue hid the panel itself, because the screen changed during a call.
     pub fn moved(&self) -> bool {
         self.state.lock().unwrap().moved
@@ -404,9 +409,8 @@ fn remember_front() {
 pub fn watch(panel: &Panel, menu: &Menu) {
     remember_front();
     panel.check();
-    let menu = HWND(menu.hwnd as *mut _);
-    if shown(menu) && exposed() {
-        hide(menu);
+    if shown(HWND(menu.hwnd as *mut _)) && exposed() {
+        menu.close();
     }
     if PICKER.load(Relaxed) != 0 && (CLOSING.load(Relaxed) || exposed()) {
         close_picker();
@@ -630,6 +634,12 @@ impl Menu {
             let _ = SetWindowSubclass(hwnd, Some(on_message), 1, 0);
         }
         Self { hwnd: hwnd.0 as isize, at: Mutex::default() }
+    }
+
+    /// Not through Tauri: it takes the menu for hidden, because `open` shows it, and would do nothing.
+    pub fn close(&self) {
+        // SAFETY: a plain call on a window this app owns. It also hands the keyboard on to the next window.
+        let _ = unsafe { ShowWindow(HWND(self.hwnd as *mut _), SW_HIDE) };
     }
 
     /// Where the icon was clicked. The menu opens once the page says how tall it is.

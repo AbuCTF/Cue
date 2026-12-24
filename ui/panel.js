@@ -13,12 +13,13 @@
 // { state: "lost",    line, next }                        where you were
 // { state: "paused" }
 // { state: "open" }                                       Cue was started a second time
+// { state: "on" }                                         Cue is back and listens
 // { state: "key",     problem, busy }                     asks for the DeepInfra key
 // { state: "files",   files: [{ name, facts, problem }], comparing, failed, taken, conflict: { question, options: [{ id, value, source }], both, at, of } }
 //                                                         failed: true if comparing them failed, or a text that says why.
 //                                                         both: true if they may all be right. That button sends "pick" without an id
 //                                                         at, of: which question this is, from 1, and how many there are
-//                                                         taken: shortcuts that another app has, such as ["Ctrl Alt Home"]
+//                                                         taken: shortcuts that another app has, such as ["Ctrl Alt Enter"]
 // { state: "keys",    keys: [{ does, keys, taken }] }     shortcuts. taken: true if another app has it
 // Any of them can add one: true, which is the single line used in full screen.
 //

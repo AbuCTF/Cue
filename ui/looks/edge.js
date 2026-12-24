@@ -40,7 +40,7 @@ const group = (label, ...inside) => Object.assign(node("div", "", ...inside), { 
 /** Small print under a line. A source on its own goes on the left, right under the words. */
 const row = (left, right) => (left || right ? node("div", "row", left && node("span", "", left), right && ends("span", "src", right)) : null);
 
-/** ["Ctrl Alt Home", "Ctrl Alt End"] becomes "Ctrl Alt Home and End". */
+/** ["Ctrl Alt Enter", "Ctrl Alt Esc"] becomes "Ctrl Alt Enter and Esc". */
 const several = (keys) => keys.map((k, i) => (i ? k.replace("Ctrl Alt ", "") : k)).join(", ").replace(/, ([^,]*)$/, " and $1");
 const long = (v) => v.conflict.options.some((o) => o.value.length > 12);
 
@@ -59,6 +59,7 @@ const full = {
   nosound: () => [node("p", "big", "Can’t hear the call"), row("Is it playing on another speaker?")],
   paused: () => [node("p", "q", "Paused. Not listening.")],
   open: () => [node("p", "q", "Cue is already open")],
+  on: () => [node("p", "q", "Listening")],
   key: (v) => {
     const input = node("input");
     Object.assign(input, { type: "password", id: "key", autocomplete: "off", spellcheck: false, placeholder: "DeepInfra key" });
@@ -90,8 +91,8 @@ const full = {
 
 export function draw(view) {
   const one = view.one && !["rest", "key", "files", "keys"].includes(view.state);
-  const text = view.state === "offline" ? "No connection. Trying again." : view.state === "nosound" ? "Can’t hear the call" : view.state === "paused" ? "Paused. Not listening." : view.state === "open" ? "Cue is already open" : view.state === "figure" ? `${view.figure}, ${view.line}` : (view.question ?? view.line);
-  return node("section", view.state + (one ? " one" : ""), ...(one ? [node("p", ["ask", "paused", "open"].includes(view.state) ? "q" : "big", ...words(text))] : full[view.state](view)));
+  const text = view.state === "offline" ? "No connection. Trying again." : view.state === "nosound" ? "Can’t hear the call" : view.state === "paused" ? "Paused. Not listening." : view.state === "open" ? "Cue is already open" : view.state === "on" ? "Listening" : view.state === "figure" ? `${view.figure}, ${view.line}` : (view.question ?? view.line);
+  return node("section", view.state + (one ? " one" : ""), ...(one ? [node("p", ["ask", "paused", "open", "on"].includes(view.state) ? "q" : "big", ...words(text))] : full[view.state](view)));
 }
 
 /** What changes while the same view stays up: the words already said and the point you are on. */

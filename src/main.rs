@@ -244,6 +244,7 @@ struct Shared {
     menu: window::Menu,
     acts: mpsc::Sender<Act>,
     events: mpsc::Sender<Event>,
+    opened: mpsc::Sender<Opened>,
     /// Sound is recorded only while this is on. Changed only while `call` is locked, so the two never disagree.
     gate: Arc<sound::Gate>,
     call: Mutex<Option<Call>>, // None during setup
@@ -265,6 +266,7 @@ impl Shared {
             "mode": call.as_ref().map_or("setup", |c| if c.paused { "paused" } else { "listening" }),
             "minutes": call.as_ref().map_or(0, |c| c.since.elapsed().as_secs() / 60),
             "files": call.as_ref().map_or(0, |c| c.files),
+            "off": call.as_ref().is_some_and(|c| c.paused) && self.panel.hidden(),
             "hidden": self.panel.hidden(),
             "moved": self.panel.moved(),
             "taken": *self.taken.lock().unwrap(),
@@ -277,11 +279,57 @@ impl Shared {
         window::may_take_keyboard(call.is_some(), call.as_ref().is_some_and(|c| c.paused), test_switch("CUE_ASIDE").is_some(), menu, start)
     }
 
+    /// False if there was nothing to change.
+    fn listen(&self, on: bool) -> bool {
+        let mut call = self.call.lock().unwrap();
+        let Some(call) = call.as_mut().filter(|c| c.paused == on) else { return false };
+        call.paused = !on;
+        self.gate.set(if on { sound::Now::On } else { sound::Now::Paused });
+        let _ = self.events.send(Event::Turned);
+        true
+    }
+
     fn pause(&self) {
-        if let Some(call) = self.call.lock().unwrap().as_mut() {
-            call.paused = !call.paused;
-            self.gate.set(if call.paused { sound::Now::Paused } else { sound::Now::On });
-            let _ = self.events.send(Event::Turned);
+        let paused = self.call.lock().unwrap().as_ref().is_some_and(|c| c.paused);
+        if !paused || self.show() {
+            self.listen(paused);
+        }
+    }
+
+    /// Brings the panel back if it is hidden. False if it can't be seen, because Windows doesn't confirm that it is hidden from
+    /// capture. Then it stays hidden, and nothing may start to listen. Called on the window's own thread, so the answer is there at once.
+    fn show(&self) -> bool {
+        let hidden = self.panel.hidden();
+        if hidden {
+            self.panel.toggle();
+        }
+        let seen = self.panel.seen();
+        if hidden && !seen {
+            self.panel.toggle();
+        }
+        seen
+    }
+
+    /// Off: not listening and hidden. If the panel is hidden, however that came, it comes back and listens. Only if Cue hid it itself,
+    /// because the screen changed, it listens no more than before.
+    fn off_or_on(&self) {
+        if !self.panel.hidden() {
+            self.listen(false);
+            return self.panel.toggle();
+        }
+        let moved = self.panel.moved();
+        if self.show() {
+            // A change says so by itself. Otherwise the panel says how it is.
+            if moved || !self.listen(true) {
+                self.say();
+            }
+        }
+    }
+
+    /// For a panel that comes back during a call: whether Cue is listening.
+    fn say(&self) {
+        if let Some(call) = self.call.lock().unwrap().as_ref() {
+            let _ = self.opened.send(Opened { at: Instant::now(), say: if call.paused { "paused" } else { "on" } });
         }
     }
 
@@ -310,28 +358,29 @@ impl Shared {
 /// A line of the menu.
 #[tauri::command]
 fn menu(app: AppHandle, shared: tauri::State<Arc<Shared>>, what: &str) {
-    let hide = || {
-        if let Some(w) = app.get_webview_window("menu") {
-            let _ = w.hide();
-        }
-    };
     // These two hide it last: only while it is in front may Cue pass the keyboard on to the panel.
     if !matches!(what, "files" | "model") {
-        hide();
+        shared.menu.close();
     }
     if matches!(what, "files" | "model" | "keys" | "screen" | "more" | "back") && shared.panel.hidden() {
         shared.panel.toggle();
     }
     match what {
         "pause" => shared.pause(),
-        "hide" => shared.panel.toggle(),
+        "hide" if !shared.panel.hidden() => shared.panel.toggle(),
+        "hide" => {
+            if shared.show() {
+                shared.say();
+            }
+        }
+        "off" => shared.off_or_on(),
         "files" | "model" => {
             shared.setup(if what == "files" { Act::Files } else { Act::ChangeKey });
             if shared.may_take_keyboard(true, false) {
                 shared.panel.typing(true);
                 shared.panel.take_keyboard();
             }
-            hide();
+            shared.menu.close();
         }
         "keys" => drop(shared.events.send(Event::Keys)),
         // The same as the shortcuts, which another app may have.
@@ -456,6 +505,7 @@ fn panel(only: Option<u32>, runtime: tokio::runtime::Runtime) -> Result<()> {
                 menu: window::Menu::new(menu_page.hwnd()?),
                 acts: acts.clone(),
                 events: tx.clone(),
+                opened: open_again.clone(),
                 gate: Arc::new(sound::Gate::new()),
                 call: Mutex::new(None),
                 menu_closed: Mutex::new(None),
@@ -463,10 +513,10 @@ fn panel(only: Option<u32>, runtime: tokio::runtime::Runtime) -> Result<()> {
             });
             app.manage(shared.clone());
 
-            let (closing, s) = (menu_page.clone(), shared.clone());
+            let s = shared.clone();
             menu_page.on_window_event(move |e| {
                 if let WindowEvent::Focused(false) = e {
-                    let _ = closing.hide();
+                    s.menu.close();
                     *s.menu_closed.lock().unwrap() = Some(Instant::now());
                 }
             });
@@ -482,14 +532,14 @@ fn panel(only: Option<u32>, runtime: tokio::runtime::Runtime) -> Result<()> {
                 })
                 .build(app)?;
 
-            for (code, name) in [(Code::Home, "Ctrl Alt Home"), (Code::Enter, "Ctrl Alt Enter"), (Code::End, "Ctrl Alt End")] {
+            for (code, name) in [(Code::Escape, "Ctrl Alt Esc"), (Code::Enter, "Ctrl Alt Enter"), (Code::Backspace, "Ctrl Alt Backspace")] {
                 let s = shared.clone();
                 let taken = app.global_shortcut().on_shortcut(Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), code), move |_, _, e| {
                     if e.state() == ShortcutState::Pressed {
                         let _ = match code {
-                            Code::Home => s.events.send(Event::More),
-                            Code::Enter => s.events.send(Event::Back),
-                            _ => Ok(s.panel.toggle()),
+                            Code::Enter => s.events.send(Event::More),
+                            Code::Backspace => s.events.send(Event::Back),
+                            _ => Ok(s.off_or_on()),
                         };
                     }
                 });
@@ -519,7 +569,7 @@ fn panel(only: Option<u32>, runtime: tokio::runtime::Runtime) -> Result<()> {
                         // During setup the panel itself is enough to see. In a call it can be next to nothing.
                         if s.panel.bring_back() && let Some(call) = s.call.lock().unwrap().as_ref() {
                             // The lock is held meanwhile, so a pause can't come in between.
-                            let _ = open_again.send(Opened { at: Instant::now(), paused: call.paused });
+                            let _ = open_again.send(Opened { at: Instant::now(), say: if call.paused { "paused" } else { "open" } });
                         }
                     }
                 });
@@ -601,13 +651,13 @@ fn panel(only: Option<u32>, runtime: tokio::runtime::Runtime) -> Result<()> {
                         while !thread.is_finished() {
                             let Some(now) = shared.call.lock().unwrap().as_ref().map(|c| c.paused) else { break };
                             if now != paused {
-                                (paused, open) = (now, None);
-                                show(serde_json::json!({ "state": if now { "paused" } else { "rest" } }));
+                                (paused, open) = (now, (!now).then(Instant::now));
+                                show(serde_json::json!({ "state": if now { "paused" } else { "on" } }));
                             }
                             // A second start. While it is paused the panel says so already.
-                            if opened_again.try_recv().is_ok() && !paused {
+                            if let Ok(Opened { say, .. }) = opened_again.try_recv() && !paused {
                                 open = Some(Instant::now());
-                                show(serde_json::json!({ "state": "open" }));
+                                show(serde_json::json!({ "state": say }));
                             }
                             if open.is_some_and(|t| t.elapsed() > BRIEF) {
                                 open = None;

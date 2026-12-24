@@ -1,4 +1,4 @@
-// pause.ts pause|control   Run by pause.sh.
+// pause.ts pause|off|control   Run by pause.sh.
 import { readFileSync, writeFileSync } from "fs";
 const root = import.meta.dir + "/..", control = process.argv[2] === "control", t0 = Date.now();
 const say = (...a: any[]) => console.log(((Date.now() - t0) / 1000).toFixed(1).padStart(5), ...a); let bad = 0;
@@ -11,19 +11,26 @@ const connect = async (name: string) => { const ws = new WebSocket(page.find((x:
 const panel = await connect("panel.html"), menu = await connect("menu.html"), state = () => panel(`document.getElementById("panel").dataset.state`);
 const until = async (want: string) => { const from = Date.now(); while ((await state()) !== want && Date.now() - from < 10000) await Bun.sleep(10); return Date.now() - from; };
 for (let i = 0; !log().includes("sound: listening"); i++) { if (i > 300) stop("Cue never got to listening"); await Bun.sleep(50); }
-writeFileSync(root + "/target/go", ""); const go = Date.now();
+const off = process.argv[2] === "off"; if (!off) writeFileSync(root + "/target/go", ""); const go = Date.now();
 for (let i = 0; !/^ *[0-9.]+ +ready/m.test(log()); i++) { if (i > 600) stop("the speech model was never loaded"); await Bun.sleep(20); }
-const ready = Date.now() - go; if (Date.now() - go < 9200) await Bun.sleep(9200 - (Date.now() - go)); // the question starts 6 s in and takes 3.5 s
-if (control) {
+const ready = Date.now() - go; if (!off) if (Date.now() - go < 9200) await Bun.sleep(9200 - (Date.now() - go)); // the question starts 6 s in and takes 3.5 s
+const after = (from: number) => log().slice(from).split("\n").filter((l) => /heard:|"state":"(ask|answer|unknown|figure|more|offline|nosound|problem)"/.test(l));
+if (off) {
+  // The whole question is played while Cue is off.
+  await Bun.sleep(1500); await menu(`__TAURI__.core.invoke("menu", { what: "off" })`); const from = log().length; await Bun.sleep(300); writeFileSync(root + "/target/go", ""); await Bun.sleep(13000);
+  check("nothing is heard while it is off", after(from).length === 0, after(from).join(" | ").slice(0, 200));
+  await menu(`__TAURI__.core.invoke("menu", { what: "off" })`); await Bun.sleep(5000);
+  check("nor after it is on again", after(from).length === 0, after(from).join(" | ").slice(0, 200));
+} else if (control) {
   for (let i = 0; i < 200 && !log().includes("heard:"); i++) await Bun.sleep(100);
   check("without a pause the question is heard", /heard:.*lights/i.test(log()), `ready ${ready} ms after the start of the recording`);
 } else {
   if (log().includes("heard:")) stop("the question was heard before the pause");
   await menu(`__TAURI__.core.invoke("menu", { what: "pause" })`); const from = log().length, took = await until("paused");
   check("Paused shows within 0.3 s", took <= 300, `after ${took} ms, pressed ${Date.now() - go} ms into the recording, ready at ${ready}`);
-  await Bun.sleep(9000); const after = () => log().slice(from).split("\n").filter((l) => /heard:|"state":"(ask|answer|unknown|figure|more|offline|nosound|problem)"/.test(l));
-  check("nothing is heard and nothing comes up after it", after().length === 0, after().join(" | ").slice(0, 200));
-  await menu(`__TAURI__.core.invoke("menu", { what: "pause" })`); check("Listen again is quick too", (await until("rest")) <= 300); await Bun.sleep(4000);
-  check("nothing from before comes afterwards", after().length === 0, after().join(" | ").slice(0, 200));
+  await Bun.sleep(9000);
+  check("nothing is heard and nothing comes up after it", after(from).length === 0, after(from).join(" | ").slice(0, 200));
+  await menu(`__TAURI__.core.invoke("menu", { what: "pause" })`); check("Listen again is quick too", (await until("on")) <= 300); await Bun.sleep(4000);
+  check("nothing from before comes afterwards", after(from).length === 0, after(from).join(" | ").slice(0, 200));
 }
 await menu(`void __TAURI__.core.invoke("menu", { what: "quit" })`); say(bad ? `${bad} FAILED` : "PASS"); process.exit(bad ? 1 : 0);
