@@ -335,7 +335,7 @@ fn whole(s: &str, mut a: usize, mut z: usize) -> (usize, usize) {
             a = open.trim_end_matches(char::is_alphabetic).len(); // Q4, v2
         } else if before == open && matches!(last, '-' | '−' | '–' | '+') && alone(a - last.len_utf8()) {
             a = money(a - last.len_utf8());
-        } else if let Some(word) = CODES.iter().chain(&["c.", "ca.", "approx."]).find(|w| ends_with_word(open, w)) {
+        } else if let Some(word) = CODES.iter().filter(|w| open.ends_with(**w)).chain(&["c.", "ca.", "approx."]).find(|w| ends_with_word(open, w)) {
             a = open.len() - word.len();
         } else if let Some(word) = LIMITS.iter().find(|w| before != open && ends_with_word(open, w)).filter(|w| !year && !(time && **w == "over")) {
             a = open.len() - word.len(); // "over 10 years" is mostly how long something takes, and "over 2025" is a comparison
@@ -390,6 +390,7 @@ fn faithful(line: &str, says: &str) -> bool {
         })
 }
 
+/// Only in capitals: "gives us 21 months" is no currency.
 const CODES: [&str; 14] = ["US", "USD", "EUR", "GBP", "CHF", "INR", "JPY", "AUD", "CAD", "SEK", "NOK", "DKK", "SGD", "AED"];
 
 /// True for the digits of a name in capitals: SOC 2, ISO 27001, AES-256, TLS 1.3. An amount is none: USD 5, ARR 4.2m, CAGR 12%.
@@ -462,6 +463,8 @@ impl Sheet {
             let sign = value[..first].trim();
             if !sign.is_empty() && shown.trim_end().to_lowercase().ends_with(&sign.to_lowercase()) {
                 shown.truncate(shown.trim_end().len() - sign.len());
+            } else if let Some(word) = ["about", "around", "roughly", "approximately"].iter().find(|w| shown.ends_with(' ') && ends_with_word(shown.trim_end(), w)) {
+                shown.truncate(shown.trim_end().len() - word.len()); // the document is exact here, so the answer is too
             }
             if let Some(after) = rest.strip_prefix(unit).filter(|r| !unit.is_empty() && !r.starts_with(char::is_alphanumeric)) {
                 rest = after;
@@ -501,17 +504,22 @@ impl Sheet {
     }
 
     /// The longer answer: one "fact id | point" per line, or "[fact id] point", which the model also writes.
-    /// A point that fails the check is left out.
+    /// A point that fails the check is replaced by the fact's own sentence, as in `read`, unless that is too long to talk from.
     pub fn read_points(&self, reply: &str) -> Vec<(String, String)> {
-        reply
-            .lines()
-            .filter_map(|l| {
-                let l = l.trim().trim_start_matches("- ");
-                let (id, point) = l.split_once('|').or_else(|| l.strip_prefix('[')?.split_once(']'))?;
-                let id = id.trim().trim_matches(['[', ']']);
-                Some((self.fill(id, point.trim())?, self.facts.get(id)?.source()))
-            })
-            .collect()
+        const LONG: usize = 14; // words
+        let mut points: Vec<(String, String)> = vec![];
+        for l in reply.lines() {
+            let l = l.trim().trim_start_matches("- ");
+            let Some((id, point)) = l.split_once('|').or_else(|| l.strip_prefix('[')?.split_once(']')) else { continue };
+            let id = id.trim().trim_matches(['[', ']']);
+            let Some(fact) = self.facts.get(id) else { continue };
+            let own = || Some(fact.says.clone()).filter(|s| s.split_whitespace().count() <= LONG);
+            let Some(text) = self.fill(id, point.trim()).or_else(own) else { continue };
+            if !points.iter().any(|(t, _)| *t == text) {
+                points.push((text, fact.source()));
+            }
+        }
+        points
     }
 }
 
@@ -750,8 +758,28 @@ sure, here are the facts"#;
     }
 
     #[test]
-    fn points_that_fail_the_check_are_left_out() {
-        let p = sheet().read_points("runway | {runway.2} months of runway\noutage | Only {runway.1} lost\n[soc2] | SOC 2 audit done\n[runway] {runway.1} in cash\nno id here");
-        assert_eq!(p.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["21 months of runway", "SOC 2 audit done", "$3.9 million in cash"]);
+    fn points_that_fail_the_check_become_the_facts_own_sentence() {
+        let texts = |s: &Sheet, reply: &str| s.read_points(reply).into_iter().map(|x| x.0).collect::<Vec<_>>();
+        let reply = "runway | {runway.2} months of runway\noutage | Only {runway.1} lost\n[soc2] | SOC 2 audit done\n[runway] {runway.1} in cash\nno id here\nmade_up | We are great";
+        assert_eq!(texts(&sheet(), reply), ["21 months of runway", "The last outage was on 14 May 2026 and lasted 48 minutes.", "SOC 2 audit done", "$3.9 million in cash"]);
+        // Twice the same sentence is shown once, and one that is too long not at all.
+        let s = Sheet::new(vec![fact("churn", "Churn was 6.5% in 2026."), fact("credit", "Below the commitment, customers get a 10% credit for each full hour of downtime, capped at 50% of the monthly fee.")]);
+        assert_eq!(texts(&s, "churn | Under {churn.1}\nchurn | Over {churn.1}\ncredit | Only {credit.1}, or 60%"), ["Churn was 6.5% in 2026."]);
+    }
+
+    #[test]
+    fn small_words_of_the_model_dont_spoil_a_number() {
+        let s = Sheet::new(vec![fact("burn", "Net burn is $185,000 per month."), fact("runway", "Runway is 21 months."), fact("staff", "We have about 40 people."), fact("price", "It costs USD 5 million.")]);
+        for (reply, want) in [
+            ("runway\nThat gives us {runway.1} months.", "That gives us 21 months."),
+            ("burn\nWe burn about {burn.1} a month.", "We burn $185,000 a month."),
+            ("burn\nAbout {burn.1} a month.", "$185,000 a month."),
+            ("staff\nThere are about {staff.1} people.", "There are about 40 people."),
+            ("price\nIt's {price.1}.", "It's USD 5 million."),
+            ("burn\nWe burn under {burn.1} a month.", "Net burn is $185,000 per month."), // this one would say something else
+            ("burn\nWe burn almost {burn.1} a month.", "Net burn is $185,000 per month."),
+        ] {
+            assert_eq!(line(s.read(reply)), want, "{reply}");
+        }
     }
 }
