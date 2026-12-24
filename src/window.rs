@@ -719,6 +719,20 @@ fn private(hwnd: HWND) -> bool {
     crate::test_switch("CUE_SHOWN").is_some() || unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) }.is_ok() && still_private(hwnd)
 }
 
+/// Tauri's window library keeps a window of 16 x 16 pixels at the top left of the main display, only to receive messages. Nothing is drawn there,
+/// but Windows calls it visible, so it is kept out of screen sharing like all the others. To be called on the thread that made it, before the first real window.
+pub fn hide_helpers() {
+    unsafe extern "system" fn each(hwnd: HWND, _: LPARAM) -> BOOL {
+        // SAFETY: a plain call on a window that Windows has just named.
+        if unsafe { IsWindowVisible(hwnd) }.as_bool() && !private(hwnd) {
+            eprintln!("a helper window can't be hidden from capture");
+        }
+        true.into()
+    }
+    // SAFETY: the callback only runs during this call.
+    let _ = unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(each), LPARAM(0)) };
+}
+
 struct Screen {
     name: String,
     main: bool,

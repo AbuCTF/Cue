@@ -60,4 +60,4 @@ if (wide / 2 - 486 < 300) say("     this screen is too narrow for the sides, so 
   await act("test-left"); await Bun.sleep(700); l = look(); check("one step back is the middle", Math.abs((l.left + l.right) / 2 - middle) <= 1); await act("test-left"); await near("one more", "left"); await act("keys"); await until("keys"); await near("the shortcuts", "left");
   await act("files"); await until("files"); await Bun.sleep(700); l = look(); check("the files are in the middle, whatever the side", Math.abs((l.left + l.right) / 2 - middle) <= 1 && !l.through); await press("Start"); await until("rest"); await near("the next call", "left"); await act("test-right"); await Bun.sleep(300);
 }
-p2.kill(); await act("quit").catch(() => {}); say(bad ? `${bad} FAILED` : "PASS"); process.exit(bad ? 1 : 0);
+p2.kill(); await Promise.race([act("quit").catch(() => {}), Bun.sleep(500)]); say(bad ? `${bad} FAILED` : "PASS"); process.exit(bad ? 1 : 0);

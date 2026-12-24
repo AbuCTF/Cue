@@ -35,7 +35,7 @@ if (part === "key") {
   const wait = async (seconds: number) => { // for the next question, or for the end of the comparison
     for (const end = Date.now() + seconds * 1000; Date.now() < end; await Bun.sleep(80)) {
       const now = (await text()) ?? "";
-      if (/disagree|all checked|Couldn.t compare/.test(now)) { say(now); return now; }
+      if (/disagree|facts? found|Couldn.t compare/.test(now)) { say(now); return now; }
     }
     return fail("nothing after " + seconds + " s: " + (await text())) as never;
   };
@@ -51,7 +51,7 @@ if (part === "key") {
       await press("are right"); await Bun.sleep(300);
     }
     const facts = existsSync(data + "facts.json") ? readFileSync(data + "facts.json", "utf8") : "";
-    if (!now.includes("all checked")) fail("not checked");
+    if (!/facts? found/.test(now)) fail("not finished");
     if (!pair) fail("138 against 141 was never asked");
     if (!facts.includes("138") || !facts.includes("141")) fail("one of the two facts is gone");
     if (!existsSync(data + "both.json")) fail("nothing was noted");
@@ -68,10 +68,10 @@ if (part === "key") {
   const files = ["deck.md", "security-and-support.md", "call-notes.txt"].map((f) => `${root}/samples/larkfield/${f}`).join("|");
   await run(`__TAURI__.core.invoke("act", { name: "test-add", value: ${JSON.stringify(files)} })`);
   await until("Reading", 5); await until("disagree", 60);
-  await press("141"); await until("all checked");
+  await press("141"); await until("facts found");
   await run(`__TAURI__.core.invoke("act", { name: "test-add", value: "C:/nothing/missing.pdf" })`); await until("Can't", 10);
-  await Bun.sleep(2500); await run(`document.querySelector("[data-value='call-notes.txt']").focus()`); await Bun.sleep(300); await Bun.write(`${pics}/remove.png`, Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64"));
-  await run(`document.querySelector("[data-value='call-notes.txt']").click()`); await Bun.sleep(300); await until("1 file not used", 20); say("after removing one:", await text());
+  await Bun.sleep(2500); await run(`document.querySelector("[data-act=remove][data-value='call-notes.txt']").focus()`); await Bun.sleep(300); await Bun.write(`${pics}/remove.png`, Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+  await run(`document.querySelector("[data-act=remove][data-value='call-notes.txt']").click()`); await Bun.sleep(300); await until("1 file not used", 20); say("after removing one:", await text());
   await press("Start listening"); await Bun.sleep(1500); say("after start:", (await text()) || "(resting)");
   await quit();
 }

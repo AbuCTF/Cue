@@ -61,4 +61,4 @@ await act("test-down"); await Bun.sleep(200); const less = Number(await solid())
 await act("files"); await until("files"); await Bun.sleep(700); takes("back to the files");
 await press("Start"); await until("rest"); through("the second call, at once"); from = log().length; await Bun.sleep(400); await act("copy"); await Bun.sleep(300); check("a new call has nothing to copy", !log().slice(from).includes("copied: "));
 await act("model"); await until("key"); await Bun.sleep(700); takes("the key screen");
-await act("quit").catch(() => {}); say(bad ? `${bad} FAILED` : "PASS"); process.exit(bad ? 1 : 0);
+await Promise.race([act("quit").catch(() => {}), Bun.sleep(500)]); say(bad ? `${bad} FAILED` : "PASS"); process.exit(bad ? 1 : 0);

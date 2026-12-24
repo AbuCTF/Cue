@@ -1,0 +1,25 @@
+// hidden.ts <seconds> <file that ends it>   Run by hidden.sh. Only looks. No titles in the log, a file name could be in one. "No answer" is a window that closed between two questions, not one that is open. The library's own window of 16x16 may take 3 seconds after a start, then it counts like any other.
+import { dlopen, JSCallback, ptr } from "bun:ffi";
+const u = dlopen("user32.dll", { EnumWindows: { args: ["ptr", "i64"], returns: "bool" }, GetWindowThreadProcessId: { args: ["u64", "ptr"], returns: "u32" }, IsWindow: { args: ["u64"], returns: "i32" }, IsWindowVisible: { args: ["u64"], returns: "i32" }, GetWindowRect: { args: ["u64", "ptr"], returns: "i32" }, GetWindowDisplayAffinity: { args: ["u64", "ptr"], returns: "i32" }, GetClassNameW: { args: ["u64", "ptr", "i32"], returns: "i32" }, GetWindowLongPtrW: { args: ["u64", "i32"], returns: "i64" }, GetWindow: { args: ["u64", "u32"], returns: "u64" } }).symbols;
+const k = dlopen("kernel32.dll", { CreateToolhelp32Snapshot: { args: ["u32", "u32"], returns: "u64" }, Process32FirstW: { args: ["u64", "ptr"], returns: "i32" }, Process32NextW: { args: ["u64", "ptr"], returns: "i32" }, CloseHandle: { args: ["u64"], returns: "i32" }, GetLastError: { args: [], returns: "u32" } }).symbols;
+const d = dlopen("dwmapi.dll", { DwmGetWindowAttribute: { args: ["u64", "u32", "ptr", "u32"], returns: "i32" } }).symbols;
+const ours = new Map<number, { what: string; since: number }>(), e = Buffer.alloc(568);
+function family() { const s = k.CreateToolhelp32Snapshot(2, 0), all: [number, number, string][] = []; e.writeUInt32LE(568, 0);
+  for (let ok = k.Process32FirstW(s, ptr(e)); ok; ok = k.Process32NextW(s, ptr(e))) all.push([e.readUInt32LE(8), e.readUInt32LE(32), e.toString("utf16le", 44).split("\0")[0]!.toLowerCase()]); k.CloseHandle(s);
+  const live = new Set<number>(); for (const [pid, , name] of all) if (name === "cue.exe") live.add(pid); for (let n = -1; n !== live.size; ) { n = live.size; for (const [pid, from] of all) if (live.has(from)) live.add(pid); }
+  for (const [pid, , name] of all) if (live.has(pid) && !ours.has(pid)) (begun += name === "cue.exe" ? 1 : 0), ours.set(pid, { what: name, since: performance.now() }); for (const pid of ours.keys()) if (!live.has(pid)) ours.delete(pid); }
+const n = new Uint32Array(1), r = new Int32Array(4), c = new Uint16Array(64), cloak = new Uint32Array(1), hex = (v: any) => (BigInt(v) & 0xffffffffn).toString(16);
+let tinyLast = 0, looks = 0, asked = 0, begun = 0, starts = new Set<object>(), longest = 0, before = 0; const seen = new Map<string, number>(), count = { hidden: 0, open: 0, tiny: 0, none: 0 };
+const each = new JSCallback((h: any) => { u.GetWindowThreadProcessId(h, ptr(n)); const p = ours.get(n[0]!), pid = n[0]!; if (!p || !u.IsWindowVisible(h)) return true; asked++;
+  n[0] = 999; const got = u.GetWindowDisplayAffinity(h, ptr(n)), error = got ? 0 : k.GetLastError(), set = n[0]!; if (got && set === 17) { count.hidden++; starts.add(p); return true; }
+  const still = u.IsWindow(h), vis = u.IsWindowVisible(h), thread = u.GetWindowThreadProcessId(h, ptr(n)); r.fill(0); u.GetWindowRect(h, ptr(r)); cloak[0] = 0; d.DwmGetWindowAttribute(h, 14, ptr(cloak), 4); const cls = String.fromCharCode(...c.slice(0, u.GetClassNameW(h, ptr(c), 64)));
+  const w = r[2]! - r[0]!, hh = r[3]! - r[1]!, kind = !got ? "none" : cls === "Tao Thread Event Target" && performance.now() - p.since < 3000 ? "tiny" : "open"; count[kind]++; if (kind === "tiny") tinyLast = Math.max(tinyLast, (performance.now() - p.since) / 1000);
+  const key = `${kind.padEnd(5)}${p.what} class "${cls}" ${w}x${hh} at ${r[0]},${r[1]} style ${hex(u.GetWindowLongPtrW(h, -16))} ${hex(u.GetWindowLongPtrW(h, -20))} owner ${u.GetWindow(h, 4) ? "yes" : "no"} cloaked ${cloak[0]} answer ${got} error ${error} setting ${set}, right after: window ${still} visible ${vis} thread ${thread ? "yes" : "no"}`;
+  if (!seen.has(key) || kind !== "tiny") console.log(`${((performance.now() - p.since) / 1000).toFixed(3)} s after its start: ${key}`); seen.set(key, (seen.get(key) ?? 0) + 1); return true; }, { args: ["u64", "i64"], returns: "bool" });
+const t0 = performance.now(), end = Number(process.argv[2]) * 1000; let last = -1e9;
+while (performance.now() - t0 < end && !(await Bun.file(process.argv[3]!).exists())) {
+  if (performance.now() - last > 150) { family(); last = performance.now(); before = 0; }
+  if (!ours.size) { await Bun.sleep(20); before = 0; continue; }
+  for (let i = 0; i < 6; i++) { const t = performance.now(); if (before) longest = Math.max(longest, t - before); before = t; u.EnumWindows(each.ptr, 0); looks++; await Bun.sleep(1); }
+}
+console.log(`FILM: ${starts.size} times Cue with a window, of ${begun} starts, ${looks} looks, longest gap between two ${longest.toFixed(0)} ms (without the pauses to look for new processes). Windows asked about ${asked}: hidden ${count.hidden}, NOT HIDDEN ${count.open}, the library's own 16x16 ${count.tiny}${count.tiny ? `, last ${tinyLast.toFixed(3)} s after a start` : ""}, no answer ${count.none}`);

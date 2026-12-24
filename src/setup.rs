@@ -33,6 +33,9 @@ pub enum Act {
     /// The file picker was closed, because Windows didn't confirm that it is hidden from screen sharing.
     NotPicked(String),
     Remove(String),
+    /// Show what Cue knows from this file, until `Back`.
+    Facts(String),
+    Back,
     /// With the number that `Add` gave this file, because the same name can be added again while the old one is still being read.
     Read { name: String, number: u32, facts: Result<Reading, String> },
     Compared { round: u32, conflicts: Result<Vec<Conflict>, String> },
@@ -85,6 +88,8 @@ pub struct Setup<F: FnMut(Value)> {
     pub runtime: tokio::runtime::Handle,
     pub tx: mpsc::Sender<Act>,
     pub show: F,
+    /// The facts of one file are on the panel. What happens to the files meanwhile shows once the person goes back.
+    pub looking: bool,
 }
 
 impl<F: FnMut(Value)> Setup<F> {
@@ -103,6 +108,8 @@ impl<F: FnMut(Value)> Setup<F> {
             None => (self.show)(json!({ "state": "key" })),
         }
         for act in rx {
+            let looked = self.looking;
+            self.looking &= matches!(act, Act::Facts(_) | Act::Read { .. } | Act::Compared { .. } | Act::NotPicked(_));
             match act {
                 Act::Key(key) if key.trim().is_empty() => {}
                 Act::Key(key) => {
@@ -223,6 +230,15 @@ impl<F: FnMut(Value)> Setup<F> {
                     }
                     self.files(&files, &conflicts, answered, &check);
                 }
+                Act::Facts(name) => {
+                    // A file that is being read, or that couldn't be, has none.
+                    let Some(facts) = files.iter().find(|f| f.name == name).and_then(|f| f.facts.as_ref()).filter(|f| !f.is_empty()) else { continue };
+                    self.looking = true;
+                    let list: Vec<Value> = facts.iter().map(|f| json!({ "says": f.says, "place": f.place })).collect();
+                    (self.show)(json!({ "state": "facts", "file": name, "facts": list }));
+                }
+                Act::Back if looked => self.files(&files, &conflicts, answered, &check),
+                Act::Back => {}
                 Act::Files if model.is_some() => self.files(&files, &conflicts, answered, &check),
                 Act::Files | Act::ChangeKey => (self.show)(json!({ "state": "key" })),
                 Act::Start => {
@@ -253,6 +269,9 @@ impl<F: FnMut(Value)> Setup<F> {
     }
 
     fn files(&mut self, files: &[File], conflicts: &[Conflict], answered: usize, check: &Check) {
+        if self.looking {
+            return;
+        }
         let all = everything(files);
         let list: Vec<Value> = files.iter().map(|f| json!({ "name": f.name, "facts": f.facts.as_ref().map(Vec::len), "dropped": f.dropped, "cut": f.cut, "problem": f.problem })).collect();
         let conflict = conflicts.first().map(|c| {
@@ -813,9 +832,20 @@ mod tests {
         acts.into_iter().for_each(|a| tx.send(a).unwrap());
         drop(tx); // setup ends when it has read them all
         let mut views = vec![];
-        let setup = Setup { data: data.into(), runtime: runtime.handle().clone(), tx: mpsc::channel().0, show: |v| views.push(v) };
+        let setup = Setup { data: data.into(), runtime: runtime.handle().clone(), tx: mpsc::channel().0, show: |v| views.push(v), looking: false };
         let facts = setup.run(&rx, Some("not a key".into())).map(|(_, facts)| facts);
         (facts, views)
+    }
+
+    #[test]
+    fn the_facts_of_a_file_stay_until_back_and_then_the_files_are_up_to_date() {
+        let read = |says: &str| Act::Read { name: "deck.md".into(), number: 0, facts: Ok(Reading { facts: vec![Fact { place: "page 4".into(), ..fact("deck", says) }, fact("deck", "It snows.")], ..Reading::default() }) };
+        let (_, views, _) = run_setup("facts", vec![Act::Back, Act::Facts("other.md".into()), Act::Facts("deck.md".into()), read("We have 141 customers."), Act::Back, Act::Back, Act::Facts("deck.md".into()), Act::Files]);
+        let states: Vec<_> = views.iter().map(|v| v["state"].as_str().unwrap()).collect();
+        assert_eq!(states, ["files", "facts", "files", "facts", "files"]); // nothing for Back without a list, for a file that isn't there, and for what was read meanwhile
+        assert_eq!(views[1], json!({ "state": "facts", "file": "deck.md", "facts": [{ "says": "We have 138 customers.", "place": "" }] }));
+        assert_eq!((&views[2]["files"][0]["facts"], &views[2]["comparing"]), (&json!(2), &json!(true)));
+        assert_eq!(views[3]["facts"], json!([{ "says": "We have 141 customers.", "place": "page 4" }, { "says": "It snows.", "place": "" }]));
     }
 
     #[test]

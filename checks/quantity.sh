@@ -13,7 +13,7 @@ work=target/quantity; mkdir -p $work data/test
 for co in $(bun checks/quantity.ts $set companies); do
   facts=checks/questions/$set-$co.facts.json
   if [ ! -f $facts ]; then
-    case $co in veldra) docs="checks/questions/veldra/veldra-company-pack.pdf checks/questions/veldra/veldra-sales-answers.docx" ;; pennick) docs=checks/questions/$set-pennick.md ;; *) docs=checks/questions/$co.md ;; esac
+    case $co in veldra) docs="checks/questions/veldra/veldra-company-pack.pdf checks/questions/veldra/veldra-sales-answers.docx" ;; *) docs=checks/questions/$co.md; [ -f checks/questions/$set-$co.md ] && docs=checks/questions/$set-$co.md ;; esac
     rm -f data/test/facts.json data/test/both.json data/test/uncompared
     timeout -s KILL 150 "$exe" facts $docs > $work/$co-facts.log 2>&1 && cp data/test/facts.json $facts || { echo "NOT RUN: $co couldn't be read"; tail -3 $work/$co-facts.log; continue; }
     echo "$co read: $(grep -c '"says"' $facts) facts"

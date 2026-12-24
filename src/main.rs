@@ -232,11 +232,19 @@ fn act(app: AppHandle, shared: tauri::State<Arc<Shared>>, name: &str, value: Str
         "key" => acts.send(Act::Key(value)),
         "pick" => acts.send(Act::Pick(value)),
         "remove" => acts.send(Act::Remove(value)),
+        "facts" => acts.send(Act::Facts(value)),
         "start" => acts.send(Act::Start),
         "compare" => acts.send(Act::Compare),
         "listen" => return aside(app, shared.inner(), Shared::open_list),
         "app" => return aside(app, shared.inner(), move |s, app| s.choose(app, &value)),
-        "back" => return aside(app, shared.inner(), Shared::close_list),
+        // From the list of apps, or else from the facts of a file.
+        "back" => {
+            return aside(app, shared.inner(), |s, app| {
+                if !s.close_list(app) {
+                    let _ = s.acts.send(Act::Back);
+                }
+            });
+        }
         "add" => {
             let (acts, owner) = (acts.clone(), shared.panel.hwnd().0 as isize);
             std::thread::spawn(move || {
@@ -375,7 +383,7 @@ impl Shared {
         {
             let mut list = self.list.lock().unwrap();
             list.under = view.clone();
-            if list.touched.is_some() && matches!(state.as_str(), "files" | "rest" | "nosound" | "ask" | "on") {
+            if list.touched.is_some() && matches!(state.as_str(), "files" | "facts" | "rest" | "nosound" | "ask" | "on") {
                 return false;
             }
             list.touched = None;
@@ -386,7 +394,7 @@ impl Shared {
     fn draw(&self, app: &AppHandle, mut view: Value) -> bool {
         let state = view["state"].as_str().unwrap_or("rest").to_string();
         let list = state == "listen";
-        let typing = matches!(state.as_str(), "key" | "files") || list && self.call.lock().unwrap().is_none();
+        let typing = matches!(state.as_str(), "key" | "files" | "facts") || list && self.call.lock().unwrap().is_none();
         let again = view["again"] == true; // it was covered for a moment
         if let Some(v) = view.as_object_mut() {
             v.remove("again");
@@ -405,8 +413,8 @@ impl Shared {
             keys.iter_mut().for_each(|k| k["taken"] = taken.iter().any(|t| k["keys"] == *t).into());
         }
         if cfg!(debug_assertions) {
-            // The names of the apps on this PC are nobody's business, also not in a test's log.
-            let text = if list { r#"{"state":"listen"}"#.into() } else { view.to_string() };
+            // The names of the apps on this PC and what is in the files are nobody's business, also not in a test's log.
+            let text = if list || state == "facts" { format!(r#"{{"state":"{state}"}}"#) } else { view.to_string() };
             eprintln!("{:7.2}  {text}", self.begun.elapsed().as_secs_f32());
         }
         if self.panel.typing(typing, list) {
@@ -437,18 +445,19 @@ impl Shared {
         self.draw_list(app, false);
     }
 
-    /// What was under it comes back. Nothing to do if something else has already taken its place.
-    fn close_list(&self, app: &AppHandle) {
+    /// What was under it comes back. False if it isn't open, for example because something else has taken its place.
+    fn close_list(&self, app: &AppHandle) -> bool {
         let _one = self.drawing.lock().unwrap();
         let mut under = {
             let mut list = self.list.lock().unwrap();
             if list.touched.take().is_none() {
-                return;
+                return false;
             }
             list.under.clone()
         };
         under["again"] = true.into();
         self.draw(app, under);
+        true
     }
 
     /// An app from the list, or everything if `id` is empty. It counts even if an answer has just taken the list's place.
@@ -484,7 +493,8 @@ impl Shared {
             (list.rows.clone(), touched)
         };
         if touched.elapsed() > LIST && self.call.lock().unwrap().is_some() {
-            return self.close_list(app);
+            self.close_list(app);
+            return;
         }
         let only = self.only.lock().unwrap().clone();
         let new = apps::update(old.clone(), apps::playing(&old), only.as_ref());
@@ -783,6 +793,7 @@ fn panel(only: Option<apps::App>, runtime: tokio::runtime::Runtime) -> Result<()
         .manage(Mutex::new(Some(page_ready)))
         .invoke_handler(tauri::generate_handler![size, ready, act, menu, menu_ready])
         .setup(move |app| {
+            window::hide_helpers();
             let screen = std::fs::read_to_string(data().join("screen")).unwrap_or_default();
             let until = Instant::now() + START_WITHIN;
             let launch = Arc::new(Launch::default());
@@ -934,7 +945,7 @@ fn panel(only: Option<apps::App>, runtime: tokio::runtime::Runtime) -> Result<()
                 let mut speech = None;
                 let mut recording = false;
                 loop {
-                    let setup = Setup { data: data(), runtime: handle.clone(), tx: acts.clone(), show: show.clone() };
+                    let setup = Setup { data: data(), runtime: handle.clone(), tx: acts.clone(), show: show.clone(), looking: false };
                     let Some((model, facts)) = setup.run(&acted, given_key()) else { return };
                     while rx.try_recv().is_ok() {} // left over from before
                     while asked_soon.try_recv().is_ok() {}

@@ -9,6 +9,7 @@ Asked: “If you didn’t raise another penny, when would the lights go off?” 
 - **It listens by itself.** The other side asks, and the answer is there about a second later. You press nothing.
 - **It answers only from your files.** PDF, Word, PowerPoint, Excel, CSV, text and Markdown, always with the source. If something isn't in there, it says so.
 - **Numbers are copied, not written.** The model only points at a number. The app puts in what the document says.
+- **You can look at what it knows.** Press a file to see its facts, and search them for a word or a number.
 - **It finds contradictions before the call.** If two files disagree, it asks you which one is right.
 - **The sound stays on your PC.** Speech becomes text locally. Only text goes to the model.
 - **It stays out of a screen share.** The panel is excluded from capture and is shown only after Windows confirms that. Microsoft gives no guarantee for this, so try it in your own setup first.

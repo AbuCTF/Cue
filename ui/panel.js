@@ -25,6 +25,7 @@
 //                                                         at, of: which question this is, from 1, and how many there are
 //                                                         taken: shortcuts that another app has, such as ["Ctrl Alt Enter"]
 //                                                         app: the only one Cue listens to. null: everything. Left out: this Windows has no choice
+// { state: "facts",   file, facts: [{ says, place }] }    what Cue knows from one file, in the file's order. place: "page 4", or empty
 // { state: "listen",  apps: [{ id, name, state }], chosen }  the list to choose from. state: "playing", "quiet" or "closed".
 //                                                         chosen: an id, or null for everything
 // { state: "keys",    keys: [{ does, keys, taken }] }     shortcuts. taken: true if another app has it
@@ -50,7 +51,7 @@ export function show(view) {
   const key = JSON.stringify(same);
   let old = null;
   // The setup screens, and an answer that only gets a note, change in place. What is being read doesn't fade.
-  const still = panel.dataset.state === view.state && (["files", "key", "listen"].includes(view.state) || (view.state === "answer" && view.line === line && second === also));
+  const still = panel.dataset.state === view.state && (["files", "key", "facts", "listen"].includes(view.state) || (view.state === "answer" && view.line === line && second === also));
   if (key !== shown) {
     old = layer;
     layer = draw(view);
@@ -118,7 +119,7 @@ if (app) {
 }
 
 // Buttons: "key" (with the key), "add", "remove" (with a file name), "pick" (with a fact id), "compare" (try again), "start",
-// "listen" (open the list of apps), "app" (with its id, or empty for everything), "back".
+// "facts" (with a file name, opens its facts), "listen" (open the list of apps), "app" (with its id, or empty for everything), "back" (from either).
 panel.addEventListener("click", (e) => {
   const b = e.target.closest("[data-act]");
   if (!b || b.disabled || e.detail > 1) return; // a double click counts once, or it would also press what comes next
@@ -128,7 +129,8 @@ panel.addEventListener("click", (e) => {
 });
 panel.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && e.repeat) return e.preventDefault(); // a key held down presses once
-  if (e.key === "Enter" && e.target.matches("input")) e.target.parentElement.querySelector("button").click();
+  if (e.key === "Enter" && e.target.matches("input")) e.target.parentElement.querySelector("button")?.click();
+  if (e.key === "Escape" && !e.target.value) panel.querySelector(".facts:not(.old) [data-act=back]")?.click(); // with a word in the box, Escape clears that first
 });
 
 // The window is sized from the text, so the text must already be in its own font.

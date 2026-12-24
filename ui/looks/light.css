@@ -7,7 +7,7 @@
   background: rgb(var(--c) / var(--a)); box-shadow: inset 0 0 0 1px var(--hair), 0 1px 6px rgb(20 24 27 / .16); }
 .light[data-state="rest"] { border-radius: 0 0 2px 2px; background: rgb(var(--c) / .8); box-shadow: inset 0 0 0 1px rgb(20 24 27 / .35); }
 /* What is read and clicked before a call hides more than what is glanced at during one. */
-.light:is([data-state="key"], [data-state="files"], [data-state="listen"], [data-state="keys"]) { --a: min(.985, .84 + .16 * var(--solid)); border-radius: 0 0 11px 11px; }
+.light:is([data-state="key"], [data-state="files"], [data-state="facts"], [data-state="listen"], [data-state="keys"]) { --a: min(.985, .84 + .16 * var(--solid)); border-radius: 0 0 11px 11px; }
 
 /* As big as its words. A quiet zone right around the letters keeps the page behind them away. */
 .light section { position: absolute; left: 50%; top: 0; transform: translateX(-50%); width: max-content; padding: 0 .8em; font-size: var(--size); white-space: nowrap; overflow-wrap: break-word; text-shadow: 0 0 2px rgb(var(--c) / .8), 0 0 5px rgb(var(--c) / .7); }
@@ -52,8 +52,8 @@
 .light .one :is(.bar, li) { line-height: 1.7em; } .light .one ol { padding: 0; } .light .one .was { display: block; padding: 0; line-height: 1.7em; } .light .one .bar:is(:has(+ .bar), .bar + .bar) { line-height: 1.5em; }
 
 /* Setup and shortcuts */
-.light section:is(.key, .files, .listen, .keys) .flag { font-size: 15px; }
-.light section:is(.key, .files, .listen) { width: 520px; padding: 14px 22px 18px; white-space: normal; }
+.light section:is(.key, .files, .facts, .listen, .keys) .flag { font-size: 15px; }
+.light section:is(.key, .files, .facts, .listen) { width: 520px; padding: 14px 22px 18px; white-space: normal; }
 .light section.keys { width: min(430px, var(--room, 430px)); padding: 14px 22px 10px; }
 .light h2 { font-size: 20px; line-height: 28px; font-weight: 500; }
 .light label { display: block; margin-top: 2px; font-size: 15px; line-height: 22px; color: var(--soft); text-wrap: pretty; }
@@ -80,14 +80,20 @@
 .light .keys ul li { gap: 12px; height: auto; min-height: 35px; } .light .keys ul li > span:first-child { white-space: normal; }
 .light ul li span.flag { color: var(--flag); }
 /* Six files, then it scrolls. The bar sits in the margin, so the rows are as wide with it as without. */
-.light .files ul { max-height: 215px; margin-right: -14px; padding-right: 10px; overflow-y: scroll; }
+.light .files ul { max-height: 215px; margin-inline: -10px -14px; padding-right: 10px; overflow-y: scroll; }
+.light .files ul li { margin-left: 10px; }
 .light .files ul:has(+ .conflict) { max-height: 143px; } /* four, to leave room for the question */
 .light ul::-webkit-scrollbar { width: 4px; }
 .light ul::-webkit-scrollbar-thumb { border-radius: 2px; background: rgb(20 24 27 / .5); }
-.light ul li .remove { position: absolute; right: -10px; height: 28px; min-height: 0; padding: 0 10px; opacity: 0; background: var(--fill); }
-.light ul li:is(:hover, :has(:focus-visible)) .remove { opacity: 1; }
+/* A file with facts opens. The small arrow says so, and it stays while Remove takes the place of the number. */
+.light .files .row { position: relative; display: flex; align-items: center; gap: 24px; flex: none; width: calc(100% + 20px); height: 100%; min-height: 0; margin-inline: -10px; padding: 0 27px 0 10px; background: none; font-size: 16px; font-weight: 400; text-align: left; }
+.light .files button.row:hover { background: var(--fill); } .light .files .row:focus-visible { outline-offset: -2px; }
+.light .files .row > .ends { display: flex; } .light .files .row > :first-child { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; } .light .files .row > :last-child { flex: none; font-size: 15px; color: var(--soft); } .light .files .row > .flag { color: var(--flag); }
+.light .files button.row::after { content: ""; position: absolute; right: 12px; top: 50%; width: 6px; height: 6px; border: solid var(--soft); border-width: 1.5px 1.5px 0 0; transform: translateY(-50%) rotate(45deg); }
+.light ul li .remove { position: absolute; right: 12px; height: 28px; min-height: 0; padding: 0 10px; opacity: 0; background: var(--fill); }
+.light ul li:is(:hover, :has(.remove:focus-visible)) .remove { opacity: 1; }
 .light ul li:hover .remove:hover { background: rgb(20 24 27 / .17); color: var(--ink); }
-.light ul li:is(:hover, :has(:focus-visible)) > span:nth-child(2):not(:last-child) { opacity: 0; }
+.light .files li:is(:hover, :has(.remove:focus-visible)) .row > :last-child { opacity: 0; }
 .light .taken { margin-top: 10px; font-size: 15px; line-height: 22px; color: var(--flag); }
 .light .conflict { padding: 8px 0 3px; border-top: 1px solid var(--hair); }
 .light .conflict .flag { line-height: 22px; text-wrap: balance; }
@@ -119,4 +125,14 @@
 .light .apps small { flex: none; margin-left: auto; font-size: 15px; color: var(--soft); }
 .light .tick { flex: none; width: 16px; height: 16px; }
 .light [aria-current] .tick::before { content: ""; display: block; width: 5px; height: 10px; margin: 1px 0 0 5px; border: solid currentColor; border-width: 0 1.8px 1.8px 0; transform: rotate(45deg); }
+/* The facts of one file */
+.light .facts .field { align-items: center; } .light .facts output { flex: none; min-width: 72px; text-align: right; font-size: 15px; color: var(--soft); }
+.light input::-webkit-search-cancel-button { display: none; }
+.light .facts ul { max-height: 350px; margin-right: -14px; padding-right: 10px; overflow-y: scroll; }
+.light .facts ul:focus-visible { outline: 2px solid #1f4fa3; outline-offset: 2px; }
+.light .facts ul li { align-items: baseline; height: auto; padding: 7px 0; border-top: 0; font-size: 15px; line-height: 21px; } .light .facts ul li[hidden] { display: none; }
+.light .facts ul li:not([hidden]) ~ li { border-top: 1px solid var(--hair); }
+.light .facts ul li > span:first-child { flex: 0 1 auto; color: var(--ink); min-width: 0; white-space: normal; overflow: visible; overflow-wrap: anywhere; text-wrap: pretty; }
+.light .facts ul small { flex: none; max-width: 30%; text-align: right; } .light .facts ul .none:not([hidden]) { display: block; } .light .facts .none span { display: block; }
+.light h2.ends { display: flex; flex: 1 1 0; min-width: 0; }
 .light .hint { margin-top: 8px; white-space: pre-line; font-size: 15px; line-height: 22px; color: var(--soft); }

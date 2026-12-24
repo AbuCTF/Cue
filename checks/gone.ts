@@ -28,4 +28,4 @@ say("-- it comes back"); p = play(2); took = await until("rest"); check("the mes
 writeFileSync(root + "/target/go-2", ""); took = await until("answer", 25000); check("and Cue hears it again", took >= 0 && /21 months/.test(await words()), await words());
 p.kill(); await p.exited; await Bun.sleep(1500); check("closing it doesn't cover the answer", (await state()) === "answer");
 check("its name isn't in the log's own lines", !log().split("\n").some((l) => l.startsWith("sound:") && /player|bun/i.test(l)));
-await act("quit"); say(bad ? `${bad} FAILED` : "PASS"); done(bad ? 1 : 0);
+await Promise.race([act("quit"), Bun.sleep(500)]); say(bad ? `${bad} FAILED` : "PASS"); done(bad ? 1 : 0);

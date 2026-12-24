@@ -66,14 +66,22 @@ const long = (v) => v.conflict.options.some((o) => o.value.length > 12);
 
 /** How many facts, and how many were left out because Cue didn't find them in the file again. Nobody should go into a call thinking they are all there. */
 const count = ({ facts, dropped, cut }) => `${facts === 1 ? "1 fact" : `${facts} facts`}${cut ? ", not read to the end" : dropped ? `, ${dropped} left out` : ""}`;
-/** The line at the bottom. It says "all checked" only if nothing is missing, because the row that says so may be out of sight. */
+/** The line at the bottom. It says "found" and nothing more: a file can have facts that Cue missed, and nobody can know that. What is known to be missing is named, because the row that says so may be out of sight. */
 const short = (f) => f.dropped || f.cut || (f.problem && /\.\w+$/.test(f.name)); // a row without an ending is no file: the window to choose files failed
 const sum = (files) => {
   const add = (what) => files.reduce((n, f) => n + (f[what] ?? 0), 0), dropped = files.reduce((n, f) => n + (f.cut ? 0 : f.dropped ?? 0), 0);
-  const some = (n, what) => (n ? `${n} ${n > 1 ? "files" : "file"} ${what}` : "");
-  const more = [some(files.filter((f) => f.problem && short(f)).length, "not used"), some(files.filter((f) => f.cut && !f.problem).length, "not read to the end")].filter(Boolean).join(", ");
-  return count({ facts: add("facts"), dropped }) + (files.some(short) ? "" : ", all checked") + (more && `. ${more}`);
+  const some = (n, dot, what) => (n ? `${dot}${n} ${n > 1 ? "files" : "file"} ${what}` : "");
+  const why = [dropped && `, ${dropped} left out`, some(files.filter((f) => f.problem && short(f)).length, ". ", "not used"), some(files.filter((f) => f.cut && !f.problem).length, ". ", "not read to the end")].filter(Boolean);
+  return `${count({ facts: add("facts") })} found${why.length > 1 ? ", some are missing" : why[0] ?? ""}`; // the rows say which file, and why
 };
+
+/** A file. If it has facts, pressing it shows them. */
+const row = (f) => {
+  const parts = [ends("span", "", f.name, f.dropped || f.cut ? 24 : 40), node("span", f.problem || f.dropped || f.cut ? "flag" : "", f.problem || (f.facts == null ? "Reading" : count(f)))];
+  return f.facts && !f.problem ? button("facts", f.name, "row", ...parts) : node("div", "row", ...parts);
+};
+/** For looking something up: "185000" finds "$185,000", and "creme" finds "Crème". */
+const plain = (text) => text.normalize("NFKD").replace(/\p{M}/gu, "").replace(/(\d),(?=\d)/g, "$1").replace(/’/g, "'").toLowerCase();
 
 const full = {
   rest: () => [],
@@ -102,6 +110,38 @@ const full = {
       node("p", "hint", "Apps show up here once they play a sound\nIn a browser, Cue hears every tab."),
     ];
   },
+  facts: (v) => {
+    const all = v.facts.length === 1 ? "1 fact" : `${v.facts.length} facts`;
+    const list = node("ul", "", ...v.facts.map((f) => node("li", "", node("span", "", f.says), f.place && node("small", "", f.place))));
+    const rows = [...list.children], texts = v.facts.map((f) => plain(`${f.says} ${f.place ?? ""}`));
+    const none = node("li", "none"), number = node("output", "", all), input = node("input");
+    const hint = node("p", "hint", "Cue can miss facts in a file, and then it doesn’t know them\nIf one is missing here, write it in a text file and add that");
+    none.hidden = true;
+    list.append(none);
+    Object.assign(list, { tabIndex: 0, ariaLabel: "Facts" }); // the arrow keys move it
+    Object.assign(input, { type: "search", id: "find", autocomplete: "off", spellcheck: false, placeholder: "Find a word or a number", ariaLabel: "Find a word or a number" });
+    input.addEventListener("input", () => {
+      list.style.height = `${list.offsetHeight}px`; // the panel keeps its size, however few are left
+      const want = plain(input.value).split(/\s+/).filter(Boolean);
+      let n = 0;
+      rows.forEach((row, i) => { if (!(row.hidden = !want.every((x) => texts[i].includes(x)))) n++; });
+      none.hidden = n > 0;
+      none.replaceChildren(...(n ? [] : [node("span", "", `Nothing with “${input.value.trim()}”. Try another word`), node("span", "", "If it’s missing, write it in a text file and add that")]));
+      hint.style.visibility = n ? "" : "hidden"; // what to do about it is said right there
+      number.textContent = want.length ? `${n} of ${rows.length}` : all;
+      list.scrollTop = 0;
+    });
+    input.addEventListener("keydown", (e) => {
+      const step = { ArrowDown: 72, ArrowUp: -72 }[e.key];
+      if (step) { e.preventDefault(); list.scrollTop += step; }
+    });
+    return [
+      node("div", "head", ends("h2", "", v.file), button("back", null, "", "Back")),
+      node("div", "field", input, number),
+      list,
+      hint,
+    ];
+  },
   key: (v) => {
     const input = node("input");
     Object.assign(input, { type: "password", id: "key", autocomplete: "off", spellcheck: false, placeholder: "DeepInfra key" });
@@ -119,7 +159,7 @@ const full = {
     const missing = v.files.some(short);
     return [
       node("div", "head", node("h2", "", "Files for this meeting"), button("add", null, "", "Add files")),
-      v.files.length ? node("ul", "", ...v.files.map((f) => node("li", "", ends("span", "", f.name, f.dropped || f.cut ? 24 : 40), node("span", f.problem || f.dropped || f.cut ? "flag" : "", f.problem || (f.facts == null ? "Reading" : count(f))), Object.assign(button("remove", f.name, "remove", "Remove"), { ariaLabel: `Remove ${f.name}` })))) : null,
+      v.files.length ? node("ul", "", ...v.files.map((f) => node("li", "", row(f), Object.assign(button("remove", f.name, "remove", "Remove"), { ariaLabel: `Remove ${f.name}` })))) : null,
       v.conflict && node("div", `conflict${v.conflict.options.length > 2 || long(v) || v.conflict.options.some((o) => [...o.source].length > 40) ? " rows" : ""}${long(v) ? " long" : ""}`, node("p", "flag", v.conflict.question),
         group(v.conflict.question, ...v.conflict.options.map((o) => button("pick", o.id, "", node("b", "", o.value), ends("small", "", o.source))))),
       v.app !== undefined && v.files.length && !v.conflict ? node("div", "from", node("p", "", "Listen to ", node("b", "", v.app ?? "Everything")), button("listen", null, "", "Change")) : null,
@@ -133,8 +173,9 @@ const full = {
 };
 
 export function draw(view) {
-  const one = view.one && !["rest", "key", "files", "listen", "keys"].includes(view.state);
+  const one = view.one && !["rest", "key", "files", "facts", "listen", "keys"].includes(view.state);
   const layer = node("section", view.state + (one ? " one" : ""), ...full[view.state](view));
+  if (view.state === "facts") layer.dataset.file = view.file;
   layer.querySelectorAll("p, label, .side, .next, .flag").forEach(unstop);
   if (one) layer.querySelectorAll(".side, .src, .of, .detail, .next, .lab, .flag").forEach((x) => x.remove()); // over full screen only the words
   return layer;
@@ -160,6 +201,9 @@ export function keep(from, to) {
   // While Cue compares, nothing has it, so that Enter does nothing. Then the next question, Try again or Start gets it.
   const on = document.activeElement, here = from.contains(on);
   if (!here && !waits) return;
+  if (here && to.matches(".facts") && !from.matches(".facts")) return to.querySelector("input").focus();
+  const back = here && from.matches(".facts") && [...to.querySelectorAll("[data-act=facts]")].find((x) => x.dataset.value === from.dataset.file); // to the file it came from
+  if (back) return back.focus();
   if (here && to.matches(".listen") && !from.matches(".listen")) return to.querySelector("[aria-current]")?.focus();
   const [was, now] = [from, to].map((x) => [...x.querySelectorAll("button, input")]);
   const free = now.filter((x) => !x.disabled), next = now[was.indexOf(on)];
@@ -171,7 +215,7 @@ export function keep(from, to) {
 }
 
 /** The one sentence that a screen reader says when the view changes. */
-const SPOKEN = { files: ".conflict > .flag, .foot > span", key: "label", unknown: ".flag, .big", lost: ".lab, .big, .next", more: "[data-place=now] .big", keys: "h2", listen: "h2" };
+const SPOKEN = { files: ".conflict > .flag, .foot > span", key: "label", unknown: ".flag, .big", lost: ".lab, .big, .next", more: "[data-place=now] .big", keys: "h2", listen: "h2", facts: "h2, .hint" };
 export const spoken = (layer, view) => [...layer.querySelectorAll((SPOKEN[view.state] ?? ".big, .q, .side, .detail"))].map((x) => x.textContent.trim()).join(". ").replace(/([.?!])\. /g, "$1 ");
 
 /** Makes the panel as big as its words and returns the size the window needs. A long line wraps. It is never cut and never gets smaller. */

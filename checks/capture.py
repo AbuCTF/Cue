@@ -5,16 +5,19 @@
 and what to check, one of these (without one: the panel with an answer):
 --menu        the menu of the icon, held open
 --notice      the lines "Cue is opening" and "Cue couldn't open", one after the other. Half a minute
---all         all three in a row after one wait, about seven minutes
+--corner      the top left corner of the main screen, where Tauri's window library keeps a window of 16x16 pixels that shows nothing. A minute and a half
+--files       the files screen, then the facts of a file. Only the invented Larkfield samples, never the real files. Two minutes
+--all         all five in a row after one wait, about eleven minutes
 --photo       no check, a picture: the panel over stripes at its four strengths, to target/pictures/over-0.png to over-3.png. One minute.
               A picture isn't saved if any other window lies over the box, before or after it was taken.
---trial       none of that: goes through all four off every monitor, without capturing anything. It says whether the script and the sizes
+--trial       none of that: goes through all six off every monitor, without capturing anything. It says whether the script and the sizes
               work, and nothing about what a share shows. No waiting, because nothing appears. Five minutes
               Privacy is off for it, and only our own stripes and an invented answer are in it. Goes together with --all
 
 A flat backdrop goes behind the place, so anything Cue adds to a capture, a leak or a black box, shows as changed pixels.
 Each check runs twice: privacy on, then off (the control). How much counts is taken from the run itself: the backdrop alone is the noise,
 and the control has to show the window clearly on all four routes. PASS: all four saw it with privacy off and none with it on.
+The corner has no control, because nothing is drawn there. That a route sees the place shows in the backdrop: every pixel has to be its colour.
 SEEN: a route saw something with privacy on. Anything else is NOT RUN, never PASS.
 Cue hears only a recording played at 1% volume. If someone touches the PC, everything goes away at once.
 Run it with checks/capture.sh.
@@ -110,6 +113,10 @@ def box(mode):
     if mode == "notice":  # room for the longer line: 403x32 at the top, centred, moved aside
         width = math.ceil(480 * s)
         return ((screen - width) // 2 + ASIDE, 0, width, math.ceil(40 * s))
+    if mode == "corner":
+        return (0, 0, 80, 60)
+    if mode == "files":  # 520x526 and the room for its shadow, before scaling
+        return ((screen - math.ceil(W * s)) // 2 + ASIDE, 0, math.ceil(W * s), math.ceil(560 * s))
     return ((screen - W) // 2 + ASIDE, 0, W, H)
 
 
@@ -121,7 +128,9 @@ def target(mode, windows):
         (fw, fh), (x, y), (ww, wh) = [map(int, v.replace(",", "x").split("x")) for v in (size, place, cut[-1] if cut else size)]
         if (mode == "answer" and ww >= math.ceil(200 * s) and math.ceil(44 * s) <= wh <= H  # an answer is 47 high. The resting line, notes such as "Paused" and the question are 40 at most
                 or mode == "menu" and ww == math.ceil(268 * s)
-                or mode == "notice" and ww >= 100 * s and abs(wh - 32 * s) <= 1):
+                or mode == "notice" and ww >= 100 * s and abs(wh - 32 * s) <= 1
+                or mode == "files" and ww >= math.ceil(520 * s) and wh >= math.ceil(180 * s)
+                or mode == "corner" and 0 <= x < 80 and 0 <= y < 60):
             out.append((x, y, fw, fh, ww * wh, int(affinity)))
     return out
 
@@ -145,7 +154,7 @@ def backdrop(x, y, bw, bh, seconds, stripes=False):
     r = tk.Tk()
     r.withdraw()
     r.overrideredirect(True)
-    r.geometry(f"{bw + 40}x{bh + 40}+{x - 20}+{y}")
+    r.geometry(f"{bw + 40}x{bh + 40}+{x - 20 if x else 0}+{y}")  # not onto the next monitor
     r.configure(bg="#%02x%02x%02x" % BACK)
     if stripes:  # the hardest things to read text over: black next to white, a strong colour, and other text
         c = tk.Canvas(r, width=bw + 40, height=bh + 40, highlightthickness=0, bg="#ffffff")
@@ -236,17 +245,19 @@ def run(mode, got, private, watch):
         env |= {"DEEPINFRA_API_KEY": None, "CUE_START": None, "CUE_HANG": "100", "CUE_LATE": "18"}
     else:
         env |= {"CUE_GAIN": "100", "CUE_START": "1"}
-    if mode == "menu":
+    if mode == "files":
+        env |= {"DEEPINFRA_API_KEY": "made-up", "CUE_START": None, "CUE_GAIN": None}  # nothing is asked: the samples are compared already
+    if mode in ("menu", "files"):
         env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = f"--remote-debugging-port={PORT} --remote-debugging-address=127.0.0.1"
-    name = {"answer": "", "menu": "menu-", "notice": "notice-"}[mode] + ("private" if private else "shown")
+    name = {"answer": "", "menu": "menu-", "notice": "notice-", "corner": "corner-", "files": "files-"}[mode] + ("private" if private else "shown")
     a = time.perf_counter()
     app = cue(listen_to, name, env)
     pid, opener, said, opened = app.pid, None, [], None
     menu = {"open": None, "failed": None, "text": None, "checks": 0, "visible": 0}
     seen = {"polls": 0, "first": None, "last": None, "area": 0, "affinity": [], "outside": 0}
     windows, front, back = [], 0, False
-    if mode == "menu":
-        opener = subprocess.Popen([shutil.which("bun"), str(HERE / "open-menu.ts"), str(PORT)], stdout=subprocess.PIPE, text=True, cwd=HERE)
+    if mode in ("menu", "files"):
+        opener = subprocess.Popen([shutil.which("bun"), str(HERE / ("open-menu.ts" if mode == "menu" else "open-facts.ts")), str(PORT)], stdout=subprocess.PIPE, text=True, cwd=HERE)
 
         def listen():
             for line in opener.stdout:
@@ -254,7 +265,7 @@ def run(mode, got, private, watch):
         threading.Thread(target=listen, daemon=True).start()
     bx, by, bw, bh = box(mode)
     try:
-        while time.perf_counter() - a < {"answer": 62, "menu": 120, "notice": 45}[mode] and app.poll() is None:
+        while time.perf_counter() - a < {"answer": 62, "menu": 120, "notice": 45, "corner": 20, "files": 120}[mode] and app.poll() is None:
             for t, o in list(said):
                 menu.update({k: v for k, v in o.items() if k in menu})
                 if "open" in o:
@@ -298,7 +309,7 @@ def run(mode, got, private, watch):
 
 
 def stage(mode, watch, disturbed):
-    """Privacy on and off for one of the three, with its own backdrop and captures. None if someone came back."""
+    """Privacy on and off for one of the five, with its own backdrop and captures. None if someone came back."""
     global ASIDE
     ASIDE = -abs(ASIDE)
     if pointer_in(box(mode)):  # the other side of the overlay, because nobody moves the person's mouse
@@ -427,7 +438,7 @@ def trial():
     """Everything but the captures, off every monitor."""
     global ASIDE
     ASIDE, bad = TRIAL, 0
-    for mode in ("answer", "menu", "notice"):
+    for mode in ("answer", "menu", "notice", "corner", "files"):
         z = run(mode, {}, True, False)
         why = fault(mode, z, True)
         bad += bool(why)
@@ -437,7 +448,7 @@ def trial():
     print(f"TRIAL photo: {said}. The pictures are empty, because nothing is there", flush=True)
     for old in (HERE.parent / "target" / "pictures").glob("trial-?.png"):
         old.unlink()
-    print("TRIAL:", f"{bad} FAILED" if bad else "all four work. This says nothing about what a share shows", flush=True)
+    print("TRIAL:", f"{bad} FAILED" if bad else "all six work. This says nothing about what a share shows", flush=True)
     return bad
 
 
@@ -453,23 +464,27 @@ def fault(mode, z, private):
     who = "privacy on" if private else "the control"
     if mode == "menu" and not m["open"]:
         return f"{who}: the menu didn't open ({m['failed'] or 'no answer in time'})"
+    if mode == "files" and not m["open"]:
+        return f"{who}: the facts of a file didn't open ({m['failed'] or 'no answer in time'})"
+    if mode == "files" and len({line.split(" affinity")[0].split()[-1] for line in z["windows"] if target(mode, [line])}) < 2:
+        return f"{who}: only one of the two screens came"
     if s["polls"] < 100:
         return f"{who}: the window wasn't on screen long enough ({s['polls']} checks)"
-    if mode == "menu" and m["visible"] < 0.95 * m["checks"]:
-        return f"{who}: the menu didn't stay open ({m['visible']} of {m['checks']} checks)"
+    if mode in ("menu", "files") and m["visible"] < 0.95 * m["checks"]:
+        return f"{who}: it didn't stay open ({m['visible']} of {m['checks']} checks)"
     if mode == "notice" and len({line.split()[0] for line in z["windows"] if target(mode, [line])}) < 2:
         return f"{who}: only one of the two lines came"
     if mode == "answer" and not z["answered"]:
         return f"{who}: the log shows no answer"
     if s["outside"]:
         return f"{who}: the window reached outside the measured box"
-    if s["affinity"] != [affinity]:
+    if (s["affinity"][-1:] if mode == "corner" else s["affinity"]) != [affinity]:  # that window is there a moment before Cue can hide it
         return f"{who}: the window's privacy setting was {s['affinity']}, not [{affinity}]"
 
 
 def verdict(mode, r, noise, on, off):
     """PASS, SEEN or NOT RUN for one route, with the numbers behind it."""
-    limit = noise + 60  # more than this many changed pixels is something that wasn't there before
+    limit = noise + (10 if mode == "corner" else 60)  # more than this many changed pixels is something that wasn't there before
     need = max(10 * limit, off["seen"]["area"] // 4)  # what the control has to show, from the noise and the window's own size
     a, b = [d for _, d in on["frames"][r]], during(off, r)
     n = {"noise": noise, "limit": limit, "need": need,
@@ -485,7 +500,7 @@ def verdict(mode, r, noise, on, off):
         why = "the backdrop alone wasn't clean" if noise > 60 else "no frames of the backdrop alone"
     elif n["on"]["changed"]:
         return "SEEN", n
-    elif n["off"]["clear"] < 20:
+    elif mode != "corner" and n["off"]["clear"] < 20:
         why = "the control didn't show it"
     else:
         why = fault(mode, on, True) or fault(mode, off, False)
@@ -497,7 +512,7 @@ def verdict(mode, r, noise, on, off):
 
 
 def report(mode, noise, on, off):
-    title = {"answer": "Panel with an answer", "menu": "Menu", "notice": "Both lines at the start"}[mode]
+    title = {"answer": "Panel with an answer", "menu": "Menu", "notice": "Both lines at the start", "corner": "Corner at the top left", "files": "Files and their facts"}[mode]
     words = []
     for r, route_name in ROUTES.items():
         v, n = verdict(mode, r, noise[r], on, off)
@@ -521,7 +536,7 @@ if __name__ == "__main__":
         sys.exit(trial())
     elif "--now" in sys.argv or "--when-idle" in sys.argv:
         watch, give_up = "--when-idle" in sys.argv, time.time() + 45 * 60
-        modes = ["answer", "menu", "notice"] if "--all" in sys.argv else ["menu"] if "--menu" in sys.argv else ["notice"] if "--notice" in sys.argv else [] if "--photo" in sys.argv else ["answer"]
+        modes = ["answer", "menu", "notice", "corner", "files"] if "--all" in sys.argv else ["menu"] if "--menu" in sys.argv else ["notice"] if "--notice" in sys.argv else ["corner"] if "--corner" in sys.argv else ["files"] if "--files" in sys.argv else [] if "--photo" in sys.argv else ["answer"]
         modes += ["photo"] if "--photo" in sys.argv else []
         quiet = None  # since when nobody has touched the PC, once the wait is over
         disturbed = lambda: watch and idle() < time.time() - quiet

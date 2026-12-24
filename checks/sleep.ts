@@ -39,4 +39,4 @@ check("the sound was opened anew, and nothing is wrong", log().slice(from).inclu
 // The main monitor is another one for a moment.
 await act("test-moved"); await Bun.sleep(2500); check("another monitor right after waking: nothing is shown", !find()); await act("test-moved"); await Bun.sleep(2500); check("the old one is back: so is the panel, by itself", find()?.hidden === true);
 writeFileSync(root + "/target/go", ""); took = await until("answer", 25000); check("and it answers", took >= 0, `${took} ms after the recording was started`);
-await act("quit").catch(() => {}); say(bad ? `${bad} FAILED` : "PASS"); process.exit(bad ? 1 : 0);
+await Promise.race([act("quit").catch(() => {}), Bun.sleep(500)]); say(bad ? `${bad} FAILED` : "PASS"); process.exit(bad ? 1 : 0);
