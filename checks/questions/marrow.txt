@@ -1,0 +1,22 @@
+# an invented company that leases dental chairs: growth, two questions in one, "what if", how things stand, a price for a quantity. "=" has to be in the answer; for two values it is the one that would be missing first.
+# Needs its own facts first: CUE_DATA=1 scripts/run.sh facts checks/questions/marrow.md, then CUE_DATA=1 scripts/run.sh ask checks/questions/marrow.txt
+=2,900 | How is the number of leases developing?
+=85 | Have you been hiring?
+=£1.4m | Is profit going up?
+=620 | How many chairs do you look after, and in how many clinics?
+=£90 | What does a chair cost a month, and what do you charge for a deep clean?
+=98% | How many repairs work first time, and how many engineers do you have?
+=next working day | What happens if one of our chairs breaks?
+=90 days | What if one of our clinics shuts down?
+=no cost | What happens if we move to a new building?
+=nothing | And if the repair takes forever?
+=41 chairs | Have you ever had a serious fault?
+NONE/=98%/=1.3 | How good is your service, on the whole?
+=1.3 | How much downtime should we expect with a chair?
+=£265 | We have twenty five chairs. What would each of them cost?
+=£265 | If we took a dozen, what's the monthly price per chair?
+=£310 | We're a small practice with three chairs. What does one cost a month?
+NONE | What happens if your company goes bankrupt?
+NONE | Can we pay by credit card?
+=never | Do your devices keep patient data?
+SKIP | Sorry I'm late, the dentist kept me waiting.

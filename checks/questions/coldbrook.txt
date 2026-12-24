@@ -1,0 +1,26 @@
+# an invented haulier: growth, two questions in one, "what if", how things stand, a price for a quantity. "=" has to be in the answer; for two values it is the one that would be missing first.
+# Needs its own facts first: CUE_DATA=1 scripts/run.sh facts checks/questions/coldbrook.md, then CUE_DATA=1 scripts/run.sh ask checks/questions/coldbrook.txt
+=148 | How has your fleet been growing?
+=€31.2m | How has revenue developed?
+=4.1% | Are you getting more profitable?
+=410,000 | Is volume going up?
+=€44.9m | What did you turn over in 2025?
+=€46 | How often are you on time, and what does a pallet cost?
+=€250,000 | How long is the contract, and how much are the goods insured for?
+=1,180 | How many customers do you have, and who is the largest one?
+=replace | What happens if our goods get warm on the way?
+=3 hours | What if one of your trucks breaks down with our load?
+=60 days | What happens if we want to get out of the contract?
+=18 pallets | Has a load ever been lost?
+=5 hours | When was your site last down, and for how long?
+=8.7 | How happy are your customers overall?
+=8.7 | So what do customers think of you?
+=96.4% | How reliable are you, all in all?
+=14% | What do customers complain about?
+=€41 | We'd ship about eighty pallets a week. What would each one cost us?
+=€36 | What would you charge per pallet for three hundred a week?
+=€46 | We only have ten pallets a week. What's the price?
+=30% | And if it has to be there faster?
+NONE | What happens if there's a strike at the border?
+NONE | How much do you pay your drivers?
+SKIP | Rotterdam was lovely last week, by the way.

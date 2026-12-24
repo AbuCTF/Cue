@@ -22,7 +22,7 @@ iso27001_status | and the twenty seven thousand and one, do you have that one ye
 pen_test_frequency/pen_test_latest | does anybody from outside try to hack you on a regular basis
 encryption_at_rest/encryption_in_transit | can someone at your data centre just read our stuff
 data_regions | our legal team is going to want everything to stay in Europe, is that doable
-backup_frequency/restore_time/backup_retention | say somebody wipes a table by accident, how much would we lose and how long to get it back
+backup_frequency/restore_time/backup_retention/backup_frequency+restore_time/backup_retention+restore_time | say somebody wipes a table by accident, how much would we lose and how long to get it back
 data_export_window | if we walk away in two years what happens to everything we've put in there
 sso_plans | we don't want people juggling yet another password
 business_plan_price | ballpark, what are we looking at per site

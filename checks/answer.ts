@@ -92,8 +92,8 @@ if (!Bun.isMainThread) {
   }
   async function clicks(name: string) {
     const said = new Promise<boolean[]>((r) => (watcher.onmessage = (m) => r(m.data))); watcher.postMessage({ hits: true }); const [on, ...beside] = await said;
-    if (!on) return say(`LOOK  ${name}: Windows doesn't say whom a click on the panel would hit, so clicks beside it aren't checked`);
-    if (beside.some(Boolean)) fail(`${name}: a click beside the panel would hit Cue (left, right, below: ${beside.join(", ")})`); else say(`ok    ${name}: clicks beside the panel don't hit Cue`);
+    // During a call the mouse passes through. checks/mouse.sh proves that this question can also be answered with yes.
+    if (on || beside.some(Boolean)) fail(`${name}: a click would hit Cue (on it, left, right, below: ${[on, ...beside].join(", ")})`); else say(`ok    ${name}: clicks on the panel and beside it don't hit Cue`);
   }
   function report(name: string, windows: number[][], frames: any[], dpr: number) {
     say(`${name}:`, (frames.at(-1)?.text.length ? "" : "no text, ") + `${frames.length} frames that differ, ${windows.length} places of the window`);
@@ -126,8 +126,9 @@ if (!Bun.isMainThread) {
       const most = Math.max(0, ...away.map((s) => Math.abs(s.x - home)));
       say(most ? `JUMP  ${name}: text ${id} was up to ${most.toFixed(1)} px off its place on the screen, ${away.reduce((a, s) => a + s.lasts, 0).toFixed(0)} ms in all, ${away.length} moments` : `ok    ${name}: text ${id} stayed on its pixel, x ${home}`);
     }
-    const end = placed.at(-1)!, last = frames.at(-1), spare = Math.max(end[7] - (last.pw + 2 * last.side) * dpr, end[8] - last.ph * dpr);
-    if (spare > 12 * dpr) fail(`${name}: at the end the window covers ${spare.toFixed(0)} px more than the panel`);
+    const end = placed.at(-1)!, last = frames.at(-1), wide = end[7] / dpr - last.pw, high = end[8] / dpr - last.ph;
+    // SIDE and BELOW in ui/looks/light.js: the room for the shadow. Less would cut it off, more would be window for nothing.
+    if (Math.abs(wide - 2 * 8) > 2 || Math.abs(high - 8) > 2) fail(`${name}: at the end the window is ${wide.toFixed(1)} px wider and ${high.toFixed(1)} px higher than the panel, not 16 and 8`);
     if (cut > 0) say(`LOOK  ${name}: the panel was larger than its window for ${cut.toFixed(0)} ms, so an edge was cut`);
   }
 

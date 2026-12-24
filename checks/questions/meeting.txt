@@ -1,0 +1,74 @@
+# How something has changed ("a&b": both values), two questions in one ("a+b": two lines), and a wrong number in the question. For the sample company in data/samples.
+# About change: both values, the earlier one first. "a&b" wants both facts.
+arr_sep_2025&arr_sep_2026 | How has revenue been growing?
+arr_sep_2025&arr_sep_2026 | What did the last year do to your ARR?
+arr_sep_2025&arr_sep_2026 | Has recurring revenue gone up much?
+arr_sep_2025&arr_sep_2026 | Walk me through your revenue growth.
+arr_sep_2025&arr_sep_2026 | Is the top line moving?
+arr_sep_2025&arr_sep_2026 | Where was revenue a year ago, and where is it today?
+gross_margin_sep_2025&gross_margin_sep_2026 | Are your margins getting better?
+gross_margin_sep_2025&gross_margin_sep_2026 | How has the gross margin developed?
+gross_margin_sep_2025&gross_margin_sep_2026 | Did margins improve or slip since last year?
+# Not about change: one fact.
+arr_sep_2026 | What's your revenue right now?
+arr_sep_2025 | What was revenue back in September 2025?
+gross_margin_sep_2026 | What margin are you running at?
+gross_margin_sep_2025 | And the margin a year ago?
+nrr | Do existing customers spend more over time?
+# Change, but the files have only one value.
+NONE/headcount | How fast have you been hiring?
+NONE/customers | How many customers did you add this year?
+NONE/logo_churn | Is churn getting worse?
+NONE/net_burn | Has your burn come down?
+# Two things asked in one go: "a+b" wants two lines.
+cash_on_hand+net_burn | What's in the bank, and what do you spend each month?
+headcount+customers | How big is the team, and how many clients do you have?
+business_plan_price+pilot | What does a warehouse cost, and can we try it first?
+backup_frequency+restore_time | How often do you back up, and how long would a restore take?
+uptime_commitment+service_credit | What uptime do you promise, and what do we get if you miss it?
+encryption_at_rest+data_regions | Is our data encrypted when it's stored, and in which country is it?
+largest_customer+top_five | How big is your biggest customer, and the top five together?
+raised_to_date+runway | How much have you raised so far, and how long will the money last?
+severity_one_response+other_support_response | How fast do you react to an emergency, and to a normal ticket?
+iso27001_status+pen_test_latest | Do you have ISO 27001? And what did the last pen test find?
+sso_plans+data_export_window | Do you support Okta, and can we get our data out if we leave?
+# One of the two isn't in the files.
+gross_margin_sep_2026+NONE | What's your gross margin, and when will you be profitable?
+founded+NONE | When did you start, and who sits on your board?
+data_regions+NONE | Where do you host, and do you use AWS or Azure?
+# Sounds like two, is one.
+runway | You have cash, you have burn, so how long does it last?
+pilot | We like it, and we'd like to try it. What does that look like?
+last_major_outage | Things break, we know that. When did it last happen, and for how long?
+net_burn | So what do you burn, I mean, what goes out every month?
+uptime_measured | You promise a lot. What have you really delivered?
+# The other side names a wrong number. The answer is what the file says.
+customers | So you have 200 customers, right?
+customers | You're at around three hundred paying customers now, is that correct?
+arr_sep_2026 | And you're doing six million in recurring revenue, yes?
+arr_sep_2026 | I read somewhere that you're at ten million ARR. Is that right?
+runway | So you've got about three years of runway left, correct?
+net_burn | You're burning half a million a month, right?
+cash_on_hand | So there's eight million in the bank, if I remember correctly?
+uptime_commitment | You guarantee 99.99 percent uptime, right?
+headcount | You're about a hundred people, aren't you?
+founded | You started the company in 2015, didn't you?
+business_plan_price | It was nine hundred dollars per warehouse, right?
+pilot | The pilot is three months, correct?
+backup_retention | You keep the backups for a year, right?
+top_five | Your top five customers are more than half the revenue, isn't that so?
+logo_churn | I have twenty percent churn in my notes for you. Does that still hold?
+data_regions | And our data sits in the US, right?
+soc2_audit | You don't have a SOC 2 yet, do you?
+severity_one_response | You answer urgent tickets within four hours, right?
+# A price for a quantity, how things stand, and what happens if.
+business_plan_price+volume_discounts/volume_discounts | We have fifteen warehouses. What would each of them cost us?
+business_plan_price+volume_discounts/volume_discounts | If we brought forty sites on board, what's the price per site?
+business_plan_price/business_plan_price+volume_discounts | We only run three warehouses. What do we pay a month?
+volume_discounts | Do we get a better price if we take more?
+business_plan_price | What's the list price?
+uptime_measured/uptime_measured+last_major_outage/uptime_commitment | How stable is the platform, overall?
+severity_one_response/backup_frequency+restore_time/restore_time | What happens if everything goes down on a Sunday night?
+service_credit | What do you do for us if you miss the uptime you promised?
+data_export_window | What happens to our data if we stop using you?
+last_major_outage | Tell me about the last time it all went down.

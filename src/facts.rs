@@ -39,13 +39,30 @@ pub struct Dropped {
     pub why: String,
 }
 
+/// One point of the longer answer.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Point {
+    pub id: String,
+    pub text: String,
+    pub source: String,
+}
+
+/// The second half of an answer. Without a source it says what the files don't have.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Also {
+    pub id: String,
+    pub line: String,
+    pub source: String,
+}
+
 /// What the panel may show for one thing the other side said.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Reply {
     Skip,
     None { line: String },
-    Answer { id: String, line: String, source: String, fact: String },
+    /// `also` is the second line, if two things were asked at once.
+    Answer { id: String, line: String, source: String, fact: String, also: Option<Also> },
 }
 
 /// Lower case, single spaces, no Markdown emphasis, so a quote can be compared with its document.
@@ -91,6 +108,8 @@ pub fn read_facts(reply: &str, file: &str, document: &[Part]) -> (Vec<Fact>, Vec
             drop(format!("{n} isn't in the document"));
         } else if let Some(n) = unit_missing(&fact.says, parts.iter().find(|p| p.contains(&quote)).unwrap_or(&text)) {
             drop(format!("{n} has no unit, and the table's heading has one"));
+        } else if let Some(y) = far_year(&fact.says, &quote, &parts) {
+            drop(format!("{y} isn't near the quote"));
         } else if fact.id.is_empty() || !fact.id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') {
             drop("unusable id".into());
         } else {
@@ -101,6 +120,14 @@ pub fn read_facts(reply: &str, file: &str, document: &[Part]) -> (Vec<Fact>, Vec
         }
     }
     (kept, dropped)
+}
+
+/// A year that the fact has and its quote doesn't, if it stands neither on that page, nor on the one before, nor on the first one with the title.
+fn far_year(says: &str, quote: &str, parts: &[String]) -> Option<String> {
+    let at = parts.iter().position(|p| p.contains(quote))?;
+    let near = [at, at.saturating_sub(1), 0].map(|i| digits(&parts[i]));
+    let own = digits(quote);
+    digits(says).into_iter().find(|n| is_year(n) && !own.contains(n) && !near.iter().any(|p| p.contains(n)))
 }
 
 /// A number from a table whose heading says "£m" or "in thousands", if the fact doesn't say it: "Net revenue was 69.7 in 2026" would be wrong.
@@ -296,10 +323,32 @@ pub fn written(s: &str) -> Vec<(usize, usize)> {
                 last.1 = z;
                 continue;
             }
+            if let Some(start) = in_words(s, *last, (a, z)) {
+                *last = (start, z);
+                continue;
+            }
         }
         out.push((a, z));
     }
     out
+}
+
+/// Where a range in words begins: "10 to 12 weeks", "between $4 and $5 million". Not "from 10 to 12" or "rose 10% to 12%", which are changes.
+fn in_words(s: &str, one: (usize, usize), two: (usize, usize)) -> Option<usize> {
+    let (low, gap, high) = (&s[one.0..one.1], &s[one.1..two.0], &s[two.0..two.1]);
+    let kind = |v: &str| v.chars().filter(|c| !c.is_ascii_digit() && !matches!(c, '.' | ',' | ' ')).collect::<String>().to_lowercase();
+    let size = |v: &str| v.chars().filter(|c| c.is_ascii_digit() || *c == '.').collect::<String>().parse::<f64>().ok();
+    let (first, second) = (kind(low), kind(high));
+    if is_date(low) != is_date(high) || !(first == second || first.is_empty() || second.starts_with(&first)) || size(low)? >= size(high)? {
+        return None;
+    }
+    let before = s[..one.0].trim_end();
+    if gap == " and " && ends_with_word(before, "between") {
+        return Some(before.len() - "between".len());
+    }
+    let changes = ["from", "rose", "up", "grew", "increased", "improved", "moved", "went", "expanded", "extended", "raised", "climbed", "by"];
+    let near: Vec<String> = before.split_whitespace().rev().take(3).map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase()).collect();
+    (gap == " to " && !near.iter().any(|w| changes.contains(&w.as_str()))).then_some(one.0)
 }
 
 fn whole(s: &str, mut a: usize, mut z: usize) -> (usize, usize) {
@@ -371,6 +420,129 @@ fn owners(s: &str) -> Vec<(&str, &str)> {
     next.collect()
 }
 
+/// The spans in "per month", "a year", "/week" and "annually", in the order they are written. True for those that say per what.
+fn rates(s: &str) -> Vec<(&'static str, bool)> {
+    let text = s.to_lowercase().replace('/', " per ");
+    let words: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let mut found = vec![];
+    for (i, w) in words.iter().enumerate() {
+        let alone = [("hourly", "hour"), ("daily", "day"), ("weekly", "week"), ("monthly", "month"), ("quarterly", "quarter"), ("yearly", "year"), ("annually", "year"), ("annual", "year")];
+        if let Some((_, span)) = alone.iter().find(|(a, _)| a == w) {
+            found.push((*span, false));
+        } else if i > 0 && matches!(words[i - 1], "per" | "a" | "an" | "each" | "every") {
+            found.extend(["hour", "day", "week", "month", "quarter", "year"].iter().find(|x| *x == w).map(|x| (*x, true)));
+        }
+    }
+    found
+}
+
+/// "$185,000 per month" keeps its month, and no other span comes in.
+fn keeps_rate(line: &str, says: &str) -> bool {
+    let (shown, known, values) = (rates(line), rates(says), written(says));
+    let mine: Vec<&str> = written(line).into_iter().map(|(a, z)| &line[a..z]).collect();
+    shown.iter().all(|r| known.iter().any(|k| k.0 == r.0))
+        && values.iter().enumerate().all(|(i, &(a, z))| {
+            let until = values.get(i + 1).map_or(says.len(), |n| n.0);
+            let own = says[z..until].split(['.', ',', ';']).next().and_then(|t| rates(t).into_iter().find(|r| r.1)); // "50% of the monthly fee" is no rate
+            own.is_none_or(|r| shown.iter().any(|x| x.0 == r.0)) || !mine.iter().any(|m| m.eq_ignore_ascii_case(&says[a..z]))
+        })
+}
+
+/// "30 minutes" keeps its minutes, also as "30-minute". The model sometimes thinks they are in the placeholder.
+fn keeps_unit(line: &str, says: &str) -> bool {
+    let unit = |s: &str, z: usize| {
+        let word: String = s[z..].trim_start_matches([' ', '-']).chars().take_while(|c| c.is_alphabetic()).collect::<String>().to_lowercase();
+        ["second", "minute", "hour", "day", "night", "week", "month", "quarter", "year"].into_iter().find(|u| word.strip_prefix(u).is_some_and(|r| r.is_empty() || r == "s"))
+    };
+    let known: Vec<(&str, Option<&str>)> = written(says).into_iter().map(|(a, z)| (&says[a..z], unit(says, z))).collect();
+    written(line).into_iter().all(|(a, z)| {
+        let mut same = known.iter().filter(|k| k.0.eq_ignore_ascii_case(&line[a..z])).peekable();
+        same.peek().is_none() || same.any(|k| k.1.is_none() || k.1 == unit(line, z))
+    })
+}
+
+fn ends_or_holds(s: &str, words: &str) -> bool {
+    s.match_indices(words).any(|(i, w)| !s[..i].ends_with(char::is_alphanumeric) && !s[i + w.len()..].starts_with(char::is_alphanumeric))
+}
+
+/// "Last year" is the model's own word if the fact doesn't say it, and depends on when it is said.
+fn keeps_time(line: &str, says: &str) -> bool {
+    let (line, says) = (line.to_lowercase(), says.to_lowercase());
+    // "Twelve months back we had 47 people", when 47 is today's number. Two facts with two years are a comparison.
+    let compares = written(&says).into_iter().filter(|&(a, z)| is_date(&says[a..z])).count() > 1;
+    if !compares && ["ago", "months back", "month back", "years back", "year back", "back then", "at the time", "year earlier", "year before", "months earlier", "used to"].iter().any(|w| ends_or_holds(&line, w) && !says.contains(w)) {
+        return false;
+    }
+    ["last", "this", "next", "past", "previous", "current"].iter().all(|w| ["year", "quarter", "month", "week"].iter().all(|t| {
+        let phrase = format!("{w} {t}");
+        let whole = *t == "year" && ["last twelve months", "last 12 months", "past twelve months", "past 12 months"].iter().any(|m| says.contains(m));
+        !line.contains(&phrase) || says.contains(&phrase) || whole && ["over", "in", "during", "for"].iter().any(|p| line.contains(&format!("{p} the {phrase}")))
+    }))
+}
+
+/// The one date of a fact, as year and month. None if it has several, or none.
+fn when(says: &str) -> Option<(u32, u32)> {
+    let mut dates = written(says).into_iter().filter(|&(a, z)| is_date(&says[a..z])).map(|(a, z)| &says[a..z]);
+    let (one, more) = (dates.next()?, dates.next());
+    let year: Vec<String> = digits(one).into_iter().filter(|n| is_year(n)).collect();
+    if more.is_some() || year.len() != 1 {
+        return None;
+    }
+    let quarter = one.find(['Q', 'q']).and_then(|i| one[i + 1..].chars().next()?.to_digit(10)).map(|q| q * 3);
+    let month = MONTHS.iter().position(|m| one.split(|c: char| !c.is_alphabetic()).any(|w| w == *m)).map(|i| if i < 12 { i } else { ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].iter().position(|m| MONTHS[i].starts_with(m)).unwrap_or(0) } as u32 + 1);
+    Some((year[0].parse().ok()?, month.or(quarter).unwrap_or(0)))
+}
+
+/// True for "Gross margin was 64% in Sep 2025." and the same for 2026: only the numbers and the date differ, in the sentence or in the id.
+fn same_figure(a: &Fact, b: &Fact) -> bool {
+    let bare = |s: &str| {
+        let cut = written(s).iter().rev().fold(s.to_string(), |t, &(a, z)| format!("{} {}", &t[..a], &t[z..]));
+        // "at the end of 2025" and "in August 2026" are both just when.
+        cut.to_lowercase().split_whitespace().filter(|w| !["at", "the", "end", "of", "in", "on", "by"].contains(w)).collect::<Vec<_>>().join(" ")
+    };
+    let name = |s: &str| s.split('_').filter(|w| !w.chars().all(|c| c.is_ascii_digit()) && !MONTHS.iter().any(|m| m.eq_ignore_ascii_case(w))).collect::<Vec<_>>().join("_");
+    bare(&a.says) == bare(&b.says) || name(&a.id) == name(&b.id)
+}
+
+/// The later value may not stand where the earlier one belongs: "from $2.6 million to $4.2 million", "$4.2 million, up from $2.6 million". And "up" has to be true.
+fn right_way(line: &str, old: &str, new: &str) -> bool {
+    let of = |s: &str| written(s).into_iter().map(|(a, z)| s[a..z].to_string()).filter(|v| !is_date(v)).collect::<Vec<_>>();
+    let (before, after, lower) = (of(old), of(new), line.to_lowercase());
+    let shown: Vec<(usize, usize)> = written(line).into_iter().filter(|&(a, z)| !is_date(&line[a..z])).collect();
+    let is = |set: &[String], (a, z): (usize, usize)| set.iter().any(|v| v.eq_ignore_ascii_case(&line[a..z]));
+    let [one, two] = shown[..] else { return false };
+    let from = |v: (usize, usize)| lower[..v.0].trim_end().ends_with("from");
+    let (first, last) = if from(one) { (one, two) } else if from(two) { (two, one) } else { return false };
+    if !is(&before, first) || !is(&after, last) {
+        return false;
+    }
+    let size = |(a, z): (usize, usize)| line[a..z].chars().filter(|c| c.is_ascii_digit() || *c == '.').collect::<String>().parse::<f64>().ok();
+    let kind = |(a, z): (usize, usize)| line[a..z].chars().filter(|c| !c.is_ascii_digit() && !matches!(c, '.' | ',')).collect::<String>().to_lowercase();
+    let says = |words: &[&str]| lower.split(|c: char| !c.is_alphanumeric()).any(|w| words.contains(&w));
+    let up = says(&["up", "grew", "grown", "rose", "risen", "increased", "improved", "climbed", "gained", "jumped", "doubled", "tripled", "more", "higher", "better"]);
+    let down = says(&["down", "fell", "fallen", "dropped", "declined", "decreased", "shrank", "slipped", "cut", "less", "lower", "worse", "halved"]);
+    let (Some(x), Some(y)) = (size(first), size(last)) else { return false };
+    let same = kind(first) == kind(last);
+    (!up || same && y > x) && (!down || same && y < x) && !says(&["doubled", "tripled", "halved"])
+}
+
+/// Words that promise, offer or widen something. The person would be held to them, so they count only if the document says them.
+fn promises(s: &str) -> Vec<&'static str> {
+    const STEMS: [&str; 17] = ["includ", "guarant", "promis", "ensur", "unlimited", "always", "never", "free", "waive", "offer", "send", "commit", "negotia", "refund", "exclusiv", "sign", "throw"];
+    let words = s.to_lowercase();
+    let words: Vec<&str> = words.split(|c: char| !c.is_alphanumeric()).collect();
+    STEMS.into_iter().filter(|p| words.iter().any(|w| if matches!(*p, "free" | "sign") { w == p } else { w.starts_with(p) })).collect()
+}
+
+/// When the files have no answer, the line may only say that it will be checked. "I'll send it over" would be a promise.
+fn only_checks(line: &str) -> bool {
+    let lower = line.to_lowercase().replace('’', "'");
+    let Some(rest) = ["i'll check", "i will check", "let me check", "let me confirm"].iter().find_map(|w| lower.strip_prefix(w)) else { return false };
+    let rest = rest.trim_end_matches(['.', ' ']);
+    let what = rest.strip_suffix("and get back to you").unwrap_or(rest);
+    promises(what).iter().all(|p| *p == "includ") && !what.contains([',', ';', '.', '!']) && ![" i ", " we'll ", " we will ", " i'll "].iter().any(|w| what.contains(w)) && line.split_whitespace().count() <= 14
+}
+
 /// The last check before something is shown: every number in it is in the fact exactly like that, and no amount gets the year of another one.
 fn faithful(line: &str, says: &str) -> bool {
     let has = |v: &str| written(says).iter().any(|&(a, z)| says[a..z].eq_ignore_ascii_case(v));
@@ -378,6 +550,9 @@ fn faithful(line: &str, says: &str) -> bool {
     let (own, shown) = (owners(says), owners(line));
     let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
     mine.iter().all(|v| has(v))
+        && keeps_rate(line, says)
+        && keeps_unit(line, says)
+        && keeps_time(line, says)
         // "461k in 2025": in the fact the year belongs to another amount, or the amount to another year.
         && shown.iter().all(|(year, amount)| {
             let fits = own.iter().any(|(y, a)| same(y, year) && same(a, amount));
@@ -444,12 +619,12 @@ impl Sheet {
     }
 
     /// Puts the numbers into a line. None if it uses a number that doesn't belong to this fact.
-    fn fill(&self, id: &str, line: &str) -> Option<String> {
+    fn fill(&self, ids: &[&str], line: &str) -> Option<String> {
         let (mut shown, mut typed, mut rest) = (String::new(), String::new(), line);
         while let Some(open) = rest.find('{') {
             let close = open + rest[open..].find('}')?;
             let key = rest[open + 1..close].split('=').next()?.trim();
-            if key.rsplit_once('.')?.0 != id {
+            if !ids.contains(&key.rsplit_once('.')?.0) {
                 return None;
             }
             shown += &rest[..open];
@@ -479,44 +654,80 @@ impl Sheet {
         shown += rest;
         typed += rest;
         // Digits the model typed itself are fine only inside a name the fact uses, such as SOC 2.
-        let says = &self.facts.get(id)?.says;
+        let says = &ids.iter().map(|i| Some(self.facts.get(*i)?.says.as_str())).collect::<Option<Vec<_>>>()?.join(" ");
         let slots = written(says);
         let names: Vec<String> = digits(&slots.iter().rev().fold(says.clone(), |s, &(a, z)| format!("{} {}", &s[..a], &s[z..])));
-        (digits(&typed).iter().all(|n| names.contains(n)) && faithful(&shown, says)).then_some(shown)
+        (digits(&typed).iter().all(|n| names.contains(n)) && faithful(&shown, says) && promises(&shown).iter().all(|p| promises(says).contains(p))).then_some(shown)
     }
 
     /// Turns the model's reply into something safe to show.
     /// If its line fails the check, the fact's own sentence is shown, because that one was checked against the document.
     pub fn read(&self, reply: &str) -> Reply {
         const HOLD: &str = "I'll check that and get back to you.";
-        let mut lines = reply.lines().map(str::trim).filter(|l| !l.is_empty());
-        let id = lines.next().unwrap_or("").trim_matches(|c: char| !c.is_alphanumeric() && c != '_');
-        let line = lines.next().unwrap_or("").trim_matches('"');
-        if id.eq_ignore_ascii_case("skip") {
+        let lines: Vec<&str> = reply.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        let ids = |l: &str| l.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|w| !w.is_empty()).map(str::to_string).collect::<Vec<_>>();
+        let known = |ids: &[String]| ids.len() <= 2 && !ids.is_empty() && ids.iter().all(|i| self.facts.contains_key(i));
+        let none = |ids: &[String]| matches!(ids, [one] if one.eq_ignore_ascii_case("none"));
+        let first = ids(lines.first().unwrap_or(&""));
+        if matches!(&first[..], [one] if one.eq_ignore_ascii_case("skip")) {
             return Reply::Skip;
         }
-        let Some(fact) = self.facts.get(id) else {
-            let safe = !line.is_empty() && !line.contains('{') && digits(line).is_empty();
-            return Reply::None { line: if safe && id.eq_ignore_ascii_case("none") { line } else { HOLD }.into() };
+        // One thing: the ids and the line that belongs to them.
+        let one = |at: usize| {
+            let (ids, line) = (ids(lines.get(at)?), lines.get(at + 1).unwrap_or(&"").trim_matches('"'));
+            if known(&ids) {
+                return Some(self.answer(&ids, line));
+            }
+            let safe = only_checks(line) && !line.contains('{') && digits(line).is_empty();
+            none(&ids).then(|| Also { id: "NONE".into(), line: if safe { line } else { HOLD }.into(), source: String::new() })
         };
-        let line = Some(line).filter(|l| !l.is_empty()).and_then(|l| self.fill(id, l)).unwrap_or_else(|| fact.says.clone());
-        Reply::Answer { id: fact.id.clone(), line, source: fact.source(), fact: fact.says.clone() }
+        let Some(mut main) = one(0) else { return Reply::None { line: HOLD.into() } };
+        // Two facts that aren't one figure at two dates: each with its own sentence.
+        let second = first.get(1).filter(|_| known(&first) && !main.id.contains('&')).map(|i| self.answer(std::slice::from_ref(i), ""));
+        let mut also = one(2).or(second).filter(|b| b.id != main.id && b.line != main.line && b.line != HOLD);
+        if main.source.is_empty() {
+            // What the files do say comes first.
+            let Some(found) = also.take_if(|b| !b.source.is_empty()) else { return Reply::None { line: main.line } };
+            also = Some(std::mem::replace(&mut main, found)).filter(|b| b.line != HOLD);
+        }
+        let fact = main.id.split('&').filter_map(|i| Some(self.facts.get(i)?.says.as_str())).collect::<Vec<_>>().join(" ");
+        Reply::Answer { id: main.id, line: main.line, source: main.source, fact, also }
+    }
+
+    /// One fact with its line, or two that give the same figure at two dates, the earlier one first.
+    fn answer(&self, ids: &[String], line: &str) -> Also {
+        let fact = &self.facts[&ids[0]];
+        let own = |f: &Fact| Also { id: f.id.clone(), line: f.says.clone(), source: f.source() };
+        let Some(other) = ids.get(1).map(|i| &self.facts[i]).filter(|o| o.id != fact.id) else {
+            return Also { line: Some(line).filter(|l| !l.is_empty()).and_then(|l| self.fill(&[&fact.id], l)).unwrap_or_else(|| fact.says.clone()), ..own(fact) };
+        };
+        let (Some(a), Some(b)) = (when(&fact.says), when(&other.says)) else { return own(fact) };
+        if a == b || !same_figure(fact, other) {
+            return own(fact);
+        }
+        let (old, new) = if a < b { (fact, other) } else { (other, fact) };
+        let source = if old.source() == new.source() { new.source() } else { format!("{}, {}", old.source(), new.source()) };
+        let both = |line: String| Also { id: format!("{}&{}", old.id, new.id), line, source: source.clone() };
+        match self.fill(&[&old.id, &new.id], line).filter(|l| right_way(l, &old.says, &new.says)) {
+            Some(line) => both(line),
+            None => both(format!("{} {}", old.says, new.says)),
+        }
     }
 
     /// The longer answer: one "fact id | point" per line, or "[fact id] point", which the model also writes.
     /// A point that fails the check is replaced by the fact's own sentence, as in `read`, unless that is too long to talk from.
-    pub fn read_points(&self, reply: &str) -> Vec<(String, String)> {
+    pub fn read_points(&self, reply: &str) -> Vec<Point> {
         const LONG: usize = 14; // words
-        let mut points: Vec<(String, String)> = vec![];
+        let mut points: Vec<Point> = vec![];
         for l in reply.lines() {
             let l = l.trim().trim_start_matches("- ");
             let Some((id, point)) = l.split_once('|').or_else(|| l.strip_prefix('[')?.split_once(']')) else { continue };
             let id = id.trim().trim_matches(['[', ']']);
             let Some(fact) = self.facts.get(id) else { continue };
             let own = || Some(fact.says.clone()).filter(|s| s.split_whitespace().count() <= LONG);
-            let Some(text) = self.fill(id, point.trim()).or_else(own) else { continue };
-            if !points.iter().any(|(t, _)| *t == text) {
-                points.push((text, fact.source()));
+            let Some(text) = self.fill(&[id], point.trim()).or_else(own) else { continue };
+            if !points.iter().any(|p| p.text == text) {
+                points.push(Point { id: id.into(), text, source: fact.source() });
             }
         }
         points
@@ -553,13 +764,16 @@ mod tests {
             assert_eq!(parts(&format!("It was {v} in all.")), [v]);
         }
         // Ranges and pairs are one value.
-        for v in ["£65m–£70m", "£65–70m", "10-12", "2021 – 2024", "2026-05-14", "24/7", "140/90mmHg", "2025/26", "37% / 30%", "-4% / -6%", "Q4'26", "Q4"] {
+        for v in ["£65m–£70m", "£65–70m", "10-12", "2021 – 2024", "2026-05-14", "24/7", "140/90mmHg", "2025/26", "37% / 30%", "-4% / -6%", "10 to 12", "$4 to $5 million", "15% to 25%", "between 5 and 7", "2021 to 2024", "Q4'26", "Q4"] {
             assert_eq!(parts(&format!("It was {v} in all.")), [v]);
         }
         // Everything else stays apart.
         assert_eq!(parts("Active Members grew 23% to 461k in 2026, compared with 375k in 2025."), ["23%", "461k", "2026", "375k", "2025"]);
         assert_eq!(parts("Net Revenue was £69.7m (2025: £65.7m)."), ["£69.7m", "2025", "£65.7m"]);
         assert_eq!(parts("SOC 2 in June 2026, a 21-month runway, TLS 1.3, up 6% over 2025, saved over 10 years."), ["June 2026", "21", "6%", "2025", "10"]);
+        for change in ["It went from 10 to 12 weeks.", "It rose 10 to 12.", "It is up 10 to 12.", "It took 12 to 10.", "We have 5 and 7."] {
+            assert_eq!(parts(change).len(), 2, "{change}");
+        }
         assert_eq!(parts("Sales in 1H26 rose, ARR 4.2m, CAGR 12% (in 2025)."), ["1H26", "4.2m", "12%", "2025"]);
     }
 
@@ -606,6 +820,55 @@ mod tests {
             ("team\nWe are -{team.1} people.", "We are 21 people."),
             ("revenue\nNet revenue was {revenue.1} million.", "Net Revenue was £69.7m."),
             ("members\nWe have 461k members.", "Active Members grew to 461k in 2026."),
+        ] {
+            assert_eq!(line(s.read(reply)), want, "{reply}");
+        }
+    }
+
+    #[test]
+    fn a_year_from_another_page_is_not_taken() {
+        let page = |place: &str, text: &str| Part { place: place.into(), text: text.into() };
+        let document = [page("page 1", "Report 2026"), page("page 2", "Results 2025"), page("page 3", "Revenue £9.7m"), page("page 4", "Founded in 1998")];
+        let read = |says: &str| {
+            let line = serde_json::json!({ "id": "revenue", "says": says, "quote": "Revenue £9.7m" }).to_string();
+            read_facts(&line, "report.pdf", &document).0.len()
+        };
+        assert_eq!((read("Revenue was £9.7m in 2026."), read("Revenue was £9.7m in 2025."), read("Revenue was £9.7m.")), (1, 1, 1));
+        assert_eq!(read("Revenue was £9.7m in 1998."), 0);
+    }
+
+    #[test]
+    fn an_answer_keeps_the_span_and_brings_no_time_of_its_own() {
+        let s = Sheet::new(vec![
+            fact("burn", "Net burn is $185,000 per month on average."),
+            fact("price", "The plan costs $1,900 per warehouse per month, billed annually."),
+            fact("raised", "Receipts from shares were £5.7m in 2025."),
+            fact("churn", "Churn over the last year was 6.5%."),
+            fact("onboarding", "Onboarding takes 10 to 12 weeks."),
+            fact("reply", "Urgent issues get a reply within 30 minutes, day or night."),
+            fact("staff", "We have 47 people."),
+            fact("trailing", "Churn over the last twelve months was 6.5%."),
+            fact("credit", "Credits are capped at 50% of the monthly fee."),
+        ]);
+        for (reply, want) in [
+            ("burn\nWe burn {burn.1} a month.", "We burn $185,000 a month."),
+            ("burn\nOur monthly burn is {burn.1}.", "Our monthly burn is $185,000."),
+            ("burn\nWe burn {burn.1} a year.", "Net burn is $185,000 per month on average."),
+            ("burn\nWe burn {burn.1} on average.", "Net burn is $185,000 per month on average."),
+            ("price\nIt's {price.1} per warehouse a month.", "It's $1,900 per warehouse a month."),
+            ("price\nIt's {price.1} per warehouse.", "The plan costs $1,900 per warehouse per month, billed annually."),
+            ("price\nIt's billed annually.", "It's billed annually."),
+            ("raised\nWe raised {raised.1} last year.", "Receipts from shares were £5.7m in 2025."),
+            ("raised\nWe raised {raised.1} in {raised.2}.", "We raised £5.7m in 2025."),
+            ("churn\nIt was {churn.1} over the last year.", "It was 6.5% over the last year."),
+            ("reply\nUrgent ones get a reply within {reply.1}, day or night.", "Urgent issues get a reply within 30 minutes, day or night."),
+            ("reply\nWe have a {reply.1}-minute reply time.", "We have a 30-minute reply time."),
+            ("staff\nTwelve months back we had {staff.1} people.", "We have 47 people."),
+            ("staff\nA year ago it was {staff.1}.", "We have 47 people."),
+            ("trailing\nWe lost {trailing.1} over the last year.", "We lost 6.5% over the last year."),
+            ("trailing\nLast year we lost {trailing.1}.", "Churn over the last twelve months was 6.5%."),
+            ("credit\nIt's capped at {credit.1}.", "It's capped at 50%."),
+            ("onboarding\nIt takes {onboarding.1} weeks.", "It takes 10 to 12 weeks."),
         ] {
             assert_eq!(line(s.read(reply)), want, "{reply}");
         }
@@ -759,12 +1022,94 @@ sure, here are the facts"#;
 
     #[test]
     fn points_that_fail_the_check_become_the_facts_own_sentence() {
-        let texts = |s: &Sheet, reply: &str| s.read_points(reply).into_iter().map(|x| x.0).collect::<Vec<_>>();
+        let texts = |s: &Sheet, reply: &str| s.read_points(reply).into_iter().map(|p| p.text).collect::<Vec<_>>();
         let reply = "runway | {runway.2} months of runway\noutage | Only {runway.1} lost\n[soc2] | SOC 2 audit done\n[runway] {runway.1} in cash\nno id here\nmade_up | We are great";
         assert_eq!(texts(&sheet(), reply), ["21 months of runway", "The last outage was on 14 May 2026 and lasted 48 minutes.", "SOC 2 audit done", "$3.9 million in cash"]);
         // Twice the same sentence is shown once, and one that is too long not at all.
         let s = Sheet::new(vec![fact("churn", "Churn was 6.5% in 2026."), fact("credit", "Below the commitment, customers get a 10% credit for each full hour of downtime, capped at 50% of the monthly fee.")]);
         assert_eq!(texts(&s, "churn | Under {churn.1}\nchurn | Over {churn.1}\ncredit | Only {credit.1}, or 60%"), ["Churn was 6.5% in 2026."]);
+    }
+
+    #[test]
+    fn nothing_is_promised_that_the_files_dont_say() {
+        let s = Sheet::new(vec![fact("arr", "Recurring revenue is $4.2 million."), fact("uptime", "We commit to 99.9% uptime."), fact("setup", "Installation is free.")]);
+        let hold = "I'll check that and get back to you.";
+        for (reply, want) in [
+            ("NONE\nI'll put that in writing and send it over.", hold),
+            ("NONE\nI'll check that and send it over.", hold),
+            ("NONE\nI'll check, but we can surely do that.", hold),
+            ("NONE\nI'll check and we'll waive the fee.", hold),
+            ("NONE\nYes, we can do that.", hold),
+            ("NONE\nI'll check our payment terms and get back to you.", "I'll check our payment terms and get back to you."),
+            ("NONE\nI'll check what the figure includes.", "I'll check what the figure includes."),
+            ("arr\nIt's {arr.1}, including renewals.", "Recurring revenue is $4.2 million."),
+            ("arr\nWe guarantee {arr.1}.", "Recurring revenue is $4.2 million."),
+            ("uptime\nWe're committed to {uptime.1}.", "We're committed to 99.9%."),
+            ("uptime\nWe always have {uptime.1} uptime.", "We commit to 99.9% uptime."),
+            ("setup\nIt's free.", "It's free."),
+        ] {
+            assert_eq!(line(s.read(reply)), want, "{reply}");
+        }
+    }
+
+    fn growing() -> Sheet {
+        Sheet::new(vec![
+            fact("arr_sep_2025", "Recurring revenue was $2.6 million in Sep 2025."),
+            fact("arr_sep_2026", "Recurring revenue was $4.2 million in Sep 2026."),
+            fact("staff_2025", "We had 60 people in 2025."),
+            fact("staff_2026", "We have 47 people in 2026."),
+            fact("cash", "Cash is $3.9 million."),
+            fact("leases_end_2025", "Leases in force were 2,900 at the end of 2025."),
+            fact("leases_aug_2026", "Leases in force were 3,400 in August 2026."),
+        ])
+    }
+
+    #[test]
+    fn a_change_needs_both_values_the_right_way_round() {
+        let s = growing();
+        let own = "Recurring revenue was $2.6 million in Sep 2025. Recurring revenue was $4.2 million in Sep 2026.";
+        for (reply, want) in [
+            ("arr_sep_2025 arr_sep_2026\nRevenue went from {arr_sep_2025.1} to {arr_sep_2026.1}.", "Revenue went from $2.6 million to $4.2 million."),
+            ("arr_sep_2026, arr_sep_2025\nIt's {arr_sep_2026.1}, up from {arr_sep_2025.1}.", "It's $4.2 million, up from $2.6 million."),
+            ("arr_sep_2025 arr_sep_2026\nIt grew from {arr_sep_2025.1} in {arr_sep_2025.2} to {arr_sep_2026.1} in {arr_sep_2026.2}.", "It grew from $2.6 million in Sep 2025 to $4.2 million in Sep 2026."),
+            ("arr_sep_2025 arr_sep_2026\nRevenue went from {arr_sep_2026.1} to {arr_sep_2025.1}.", own),
+            ("arr_sep_2025 arr_sep_2026\nIt fell from {arr_sep_2025.1} to {arr_sep_2026.1}.", own),
+            ("arr_sep_2025 arr_sep_2026\nIt doubled from {arr_sep_2025.1} to {arr_sep_2026.1}.", own),
+            ("arr_sep_2025 arr_sep_2026\nIt grew 62% from {arr_sep_2025.1} to {arr_sep_2026.1}.", own),
+            ("arr_sep_2025 arr_sep_2026\nIt went from {arr_sep_2025.1} in {arr_sep_2026.2} to {arr_sep_2026.1}.", own),
+            ("staff_2025 staff_2026\nWe grew from {staff_2025.1} to {staff_2026.1}.", "We had 60 people in 2025. We have 47 people in 2026."),
+            ("staff_2025 staff_2026\nWe're down from {staff_2025.1} to {staff_2026.1}.", "We're down from 60 to 47."),
+            ("leases_end_2025 leases_aug_2026\nLeases rose from {leases_end_2025.1} to {leases_aug_2026.1}.", "Leases rose from 2,900 to 3,400."),
+            // Two facts that have nothing to do with each other are no change.
+            ("arr_sep_2026 cash\nIt went from {arr_sep_2026.1} to {cash.1}.", "Recurring revenue was $4.2 million in Sep 2026."),
+            ("arr_sep_2025 staff_2026\nIt went from {arr_sep_2025.1} to {staff_2026.1}.", "Recurring revenue was $2.6 million in Sep 2025."),
+        ] {
+            assert_eq!(line(s.read(reply)), want, "{reply}");
+        }
+    }
+
+    #[test]
+    fn two_questions_get_two_lines_each_with_its_own_check() {
+        let s = growing();
+        let read = |reply: &str| match s.read(reply) {
+            Reply::Answer { line, source, also, .. } => (line, source, also.map(|a| (a.line, a.source))),
+            other => (format!("{other:?}"), String::new(), None),
+        };
+        let cash = || "We have $3.9 million.".to_string();
+        let deck = || "deck".to_string();
+        assert_eq!(read("cash\nWe have {cash.1}.\nstaff_2026\nWe're {staff_2026.1} people."), (cash(), deck(), Some(("We're 47 people.".into(), deck()))));
+        assert_eq!(read("cash\nWe have {cash.1}.\nstaff_2026\nWe're 48 people."), (cash(), deck(), Some(("We have 47 people in 2026.".into(), deck()))));
+        // One half isn't in the files, whichever comes first.
+        for reply in ["cash\nWe have {cash.1}.\nNONE\nI'll check the delivery date.", "NONE\nI'll check the delivery date.\ncash\nWe have {cash.1}."] {
+            assert_eq!(read(reply), (cash(), deck(), Some(("I'll check the delivery date.".into(), String::new()))), "{reply}");
+        }
+        assert_eq!(read("cash\nWe have {cash.1}.\nNONE\nWe deliver on 5 May."), (cash(), deck(), None));
+        assert_eq!(s.read("NONE\nI'll check that.\nNONE\nI'll check this."), Reply::None { line: "I'll check that.".into() });
+        assert_eq!(read("cash staff_2026\nWe have {cash.1} and {staff_2026.1} people."), ("Cash is $3.9 million.".into(), deck(), Some(("We have 47 people in 2026.".into(), deck()))));
+        // Something else behind the answer is no second one.
+        for reply in ["cash\nWe have {cash.1}.\nThat is a lot.", "cash\nWe have {cash.1}.\ncash\nIt's {cash.1}.", "cash\nWe have {cash.1}.\nSKIP", "cash\nWe have {cash.1}.\nmade_up\nIt's 5."] {
+            assert_eq!(read(reply), (cash(), deck(), None), "{reply}");
+        }
     }
 
     #[test]

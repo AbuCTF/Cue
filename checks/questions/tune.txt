@@ -7,7 +7,7 @@ runway | If you didn't raise another penny, when would the lights go off
 net_burn | How much are you going through every month
 cash_on_hand | What's left in the bank
 arr_sep_2026 | Where's revenue at today
-arr_sep_2025/arr_sep_2026 | How fast is the business growing
+arr_sep_2025&arr_sep_2026 | How fast is the business growing
 largest_customer/top_five_customers/34% | Are you leaning too hard on one big account
 cac/13 months | What does it cost you to land a new logo
 gross_margin_sep_2026 | What do your margins look like

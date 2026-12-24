@@ -1,6 +1,6 @@
 //! The call itself: sound in, views out. Knows nothing about windows, keys on the keyboard or how it looks.
 
-use crate::facts::{Reply, Sheet};
+use crate::facts::{Also, Point, Reply, Sheet};
 use crate::model::{Model, NO_CONNECTION};
 use crate::sound::{Gate, Hearing, Now};
 use crate::speech::{RATE, Speech};
@@ -13,7 +13,7 @@ const LONGER: &str = include_str!("../prompts/longer.txt");
 
 const PAUSE: f32 = 0.24; // seconds of quiet before a draft is asked for
 const HOLD: f32 = 0.6; // quiet before an answer may appear, so a short pause doesn't trigger it
-const OVER: f32 = 1.2; // quiet that ends what they were saying
+const OVER: f32 = 1.2; // quiet that ends what they were saying. Without a question mark an answer waits for it too, because people pause about a second between two sentences
 const STILL: f32 = 0.9; // no new words for this long counts as a pause too, for calls with noise or music
 const FAINT: f32 = 0.006; // loudness below this is quiet
 const STAY: Duration = Duration::from_secs(25);
@@ -82,8 +82,11 @@ struct Answer {
     id: u64,
     line: String,
     source: String,
-    points: Vec<(String, String)>,
+    also: Option<Also>,
+    points: Vec<Point>,
     at: usize,
+    turn: u32,
+    seen: Vec<String>, // the facts shown so far, if the same question came again
 }
 
 #[derive(PartialEq, Clone, Copy, Debug)]
@@ -113,6 +116,7 @@ pub struct Live<F: FnMut(Value), E: Ears = Speech> {
     speech: E,
     text: String,
     before: String,
+    turn: u32, // counts what they said, one up after each end
     quiet: f32,
     still: f32,
     next_id: u64,
@@ -133,7 +137,7 @@ impl<F: FnMut(Value), E: Ears> Live<F, E> {
             answer_prompt: format!("{ANSWER}{}", sheet.text).into(),
             longer_prompt: format!("{LONGER}{}", sheet.text).into(),
             sheet, model, runtime, tx, show, speech, gate: gate.0, stretch: gate.1, hearing, deaf: None,
-            text: String::new(), before: String::new(), quiet: 0.0, still: 0.0, tries: 0,
+            text: String::new(), before: String::new(), turn: 0, quiet: 0.0, still: 0.0, tries: 0,
             next_id: u64::from(gate.1) << 32, // a late reply from an earlier call never fits a question of this one
             draft: None, waiting: None, answer: None, wants_more: false,
             screen: Screen::Rest, since: Instant::now(), view: json!({ "state": "rest" }), copied: None,
@@ -290,6 +294,7 @@ impl<F: FnMut(Value), E: Ears> Live<F, E> {
             if over && asked || self.quiet >= 8.0 || long && done {
                 self.waiting = self.draft.take().filter(|d| !d.shown).or(self.waiting.take());
                 self.before = tail(&self.text, 300);
+                self.turn += 1;
                 self.text.clear();
                 self.speech.reset();
             }
@@ -325,7 +330,8 @@ impl<F: FnMut(Value), E: Ears> Live<F, E> {
 
     /// Shows the draft once it is ready and they have really stopped talking.
     fn present(&mut self) {
-        let paused = self.quiet >= HOLD || self.still >= STILL;
+        let (quiet, still) = waits(&self.text);
+        let paused = self.quiet >= quiet || self.still >= still;
         let Some(d) = self.draft.as_mut().filter(|d| !d.shown && d.reply.is_some() && (d.forced || paused && d.said == self.text)) else { return };
         d.shown = true;
         let (id, said, reply) = (d.id, d.said.clone(), d.reply.clone().unwrap());
@@ -346,10 +352,18 @@ impl<F: FnMut(Value), E: Ears> Live<F, E> {
             Reply::Skip if self.screen == Screen::Ask => self.rest(),
             Reply::Skip => {}
             Reply::None { line } => self.put(Screen::Other, json!({ "state": "unknown", "line": line })),
-            Reply::Answer { line, source, .. } => {
+            Reply::Answer { id: fact, line, source, mut also, .. } => {
                 self.wants_more = false;
-                self.put(Screen::Answer, json!({ "state": "answer", "line": line, "source": source }));
-                self.answer = Some(Answer { id, line, source, points: vec![], at: 0 });
+                let mut seen: Vec<String> = fact.split('&').map(str::to_string).chain(also.iter().map(|a| a.id.clone())).collect();
+                // The same line for a new question: the next fact on the subject comes with it.
+                if let Some(a) = self.answer.as_ref().filter(|a| a.line == line && a.turn != self.turn) {
+                    seen.extend(a.seen.iter().cloned());
+                    also = also.or_else(|| next(&a.points, &seen));
+                    seen.extend(also.iter().map(|a| a.id.clone()));
+                }
+                let answer = Answer { id, line, source, also, points: vec![], at: 0, turn: self.turn, seen };
+                self.put(Screen::Answer, with_also(json!({ "state": "answer", "line": answer.line, "source": answer.source }), &answer.also));
+                self.answer = Some(answer);
                 let (model, tx, system, gate, stretch) = (self.model.clone(), self.tx.clone(), self.longer_prompt.clone(), self.gate.clone(), self.stretch);
                 let user = if self.before.is_empty() || self.before == said { format!("They asked: {said}") } else { format!("Said before: {}\nThey asked: {said}", self.before) };
                 self.runtime.spawn(async move {
@@ -376,7 +390,7 @@ impl<F: FnMut(Value), E: Ears> Live<F, E> {
 
     fn show_points(&mut self) {
         let Some(a) = &self.answer else { return };
-        let points: Vec<Value> = a.points.iter().map(|(text, source)| json!({ "text": text, "source": source })).collect();
+        let points: Vec<Value> = a.points.iter().map(|p| json!({ "text": p.text, "source": p.source })).collect();
         let at = a.at;
         self.put(Screen::More, json!({ "state": "more", "points": points, "at": at }));
     }
@@ -412,10 +426,15 @@ impl<F: FnMut(Value), E: Ears> Live<F, E> {
     fn back(&mut self) {
         let Some(a) = &self.answer else { return };
         let (line, next) = match a.points.get(a.at) {
-            Some(p) if a.at > 0 => (p.0.clone(), a.points.get(a.at + 1)),
+            Some(p) if a.at > 0 => (p.text.clone(), a.points.get(a.at + 1)),
+            _ if a.also.is_some() => {
+                // Two lines are enough to find the way back.
+                let view = with_also(json!({ "state": "lost", "line": a.line, "next": null, "source": a.source }), &a.also);
+                return self.put(Screen::Other, view);
+            }
             _ => (a.line.clone(), a.points.get(1)),
         };
-        let view = json!({ "state": "lost", "line": line, "next": next.map(|p| &p.0), "source": a.source });
+        let view = json!({ "state": "lost", "line": line, "next": next.map(|p| &p.text), "source": a.source });
         self.put(Screen::Other, view);
     }
 }
@@ -444,6 +463,24 @@ fn says(screen: Screen, ago: Duration, say: &str) -> Option<Screen> {
 /// What the model is told.
 pub fn question(before: &str, said: &str) -> String {
     if before.is_empty() { format!("They said: {said}") } else { format!("Already answered: {before}\nThey said: {said}") }
+}
+
+/// How long it has to be quiet, or without a new word, before an answer may appear. After a question mark they have asked.
+/// Anything else can be what comes before the question: "We run forty sites." Half a sentence has no mark at all.
+fn waits(text: &str) -> (f32, f32) {
+    if text.ends_with('?') { (HOLD, STILL) } else { (OVER, STILL + OVER - HOLD) }
+}
+
+fn with_also(mut view: Value, also: &Option<Also>) -> Value {
+    if let Some(a) = also {
+        view["also"] = json!({ "line": a.line, "source": a.source });
+    }
+    view
+}
+
+/// The first point about a fact that wasn't shown yet.
+fn next(points: &[Point], seen: &[String]) -> Option<Also> {
+    points.iter().find(|p| !seen.contains(&p.id)).map(|p| Also { id: p.id.clone(), line: p.text.clone(), source: p.source.clone() })
 }
 
 /// The last sentence, which is the question when several were said in a row.
@@ -481,6 +518,45 @@ mod tests {
         }
 
         fn reset(&mut self) {}
+    }
+
+    #[test]
+    fn an_answer_waits_longer_when_nothing_was_asked_yet() {
+        assert_eq!(waits("How long is your runway?"), (HOLD, STILL));
+        for text in ["We run forty sites.", "Before we sign,", "How long is your", "Great!"] {
+            assert!(waits(text).0 >= OVER && waits(text).1 > STILL + 0.5, "{text}");
+        }
+    }
+
+    /// Answers two questions as if the model had replied, and hands back the views.
+    #[test]
+    fn the_same_question_again_brings_the_next_fact() {
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let gate = Arc::new(Gate::new());
+        let begun = gate.set(Now::On);
+        let fact = |id: &str, says: &str| crate::facts::Fact { id: id.into(), says: says.into(), quote: says.into(), file: "deck.md".into(), place: String::new(), asked: None };
+        let sheet = Sheet::new(vec![fact("burn", "Burn is $185,000 a month."), fact("runway", "Runway is 21 months."), fact("cash", "Cash is $3.9 million.")]);
+        let views = std::cell::RefCell::new(vec![]);
+        let ears = Fake { heard: Arc::default(), pause_at: 0, gate: gate.clone(), views: Arc::default() };
+        let mut live = Live::new(sheet, Model::new("made-up".into()).unwrap(), ears, (gate.clone(), begun), Arc::default(), runtime.handle().clone(), mpsc::channel().0, |v| views.borrow_mut().push(v));
+        let burn = || Ok("burn\nWe burn {burn.1} a month.".to_string());
+        let points = || Ok("burn | {burn.1} a month\nrunway | {runway.1} months left\ncash | {cash.1} in cash".to_string());
+        live.show_reply(1, "What do you burn?", burn());
+        live.take(Event::Longer { id: 1, reply: points() });
+        live.show_reply(2, "What do you burn? Roughly?", burn()); // they only went on talking
+        live.take(Event::Longer { id: 2, reply: points() });
+        for id in 3..6 {
+            live.turn += 1;
+            live.show_reply(id, "What do you burn?", burn());
+            live.take(Event::Longer { id, reply: points() });
+        }
+        live.back();
+        drop(live);
+        let also: Vec<_> = views.borrow().iter().map(|v| v["also"]["line"].as_str().unwrap_or("").to_string()).collect();
+        assert_eq!(also, ["", "", "21 months left", "$3.9 million in cash", "", ""]);
+        assert!(views.borrow().iter().all(|v| v["line"] == "We burn $185,000 a month."));
+        // Copying takes both lines, each with its source.
+        assert_eq!(plain(&views.borrow()[2]).unwrap(), "We burn $185,000 a month. (deck) 21 months left (deck)");
     }
 
     /// Runs a call on what is in the queue, then leaves it. Returns how often something was heard, the views, and how many questions were made.

@@ -160,6 +160,8 @@ async fn ask(args: &[String]) -> Result<()> {
         let (got, line, fact) = match sheet.read(&reply) {
             facts::Reply::Skip => ("SKIP".to_string(), String::new(), String::new()),
             facts::Reply::None { line } => ("NONE".into(), line, String::new()),
+            // "cash+burn" if two things were asked, "arr_2025&arr_2026" for a change
+            facts::Reply::Answer { id, line, fact, also: Some(b), .. } => (format!("{id}+{}", b.id), format!("{line} + {}", b.line), fact),
             facts::Reply::Answer { id, line, fact, .. } => (id, line, fact),
         };
         let fits = |x: &str| x == got || fact.contains(x) || x.strip_prefix('=').is_some_and(|x| line.contains(x)); // "=461k" has to be in the answer itself
