@@ -38,7 +38,7 @@ for (const round of [1, 2, 3]) {
   expect(`pause ${round} shows within 0.3 s`, `${on <= 300 && off <= 300 ? "yes" : "no"}, after ${on} ms, and gone after ${off} ms`, "yes");
 }
 expect("menu in a call", await lines("menu-call"), "Listening / Just started, 2 files / Answer, or more");
-await pick("Pause"); expect("paused", await view(), "Paused. Not listening."); await panel.shot("paused");
+await pick("Pause"); expect("paused", await view(), "Paused. Not listening"); await panel.shot("paused");
 expect("menu while paused", await lines("menu-paused"), "Listen again");
 await pick("Listen again"); expect("listening again", await view(), "Listening"); await until("rest");
 await lines("menu-keys"); await pick("Shortcuts"); expect("shortcuts", await view(), "Ctrl Alt Esc"); await panel.shot("shortcuts");
@@ -69,13 +69,13 @@ await act("off"); t = await turn(false); yes("off hides it at once", t.took >= 0
 await act("off"); t = await turn(true); yes("on brings it back", t.took >= 0 && t.took <= 300, `after ${t.took} ms`); expect("it says so", await view(), "Listening"); expect("and it listens", await now("menu-on"), "Listening /");
 await act("hide"); t = await turn(false); yes("the menu hides it", t.took >= 0); expect("and it goes on listening", await now("menu-hidden-on"), "Listening");
 await act("off"); t = await turn(true); yes("then the shortcut brings it back", t.took >= 0); expect("still listening", await now("menu-back"), "Listening");
-await act("off"); await turn(false); await act("hide"); t = await turn(true); yes("off, then Show the panel", t.took >= 0); expect("it says Paused", await view(), "Paused. Not listening."); expect("and doesn't listen", await now("menu-shown"), "Listen again");
+await act("off"); await turn(false); await act("hide"); t = await turn(true); yes("off, then Show the panel", t.took >= 0); expect("it says Paused", await view(), "Paused. Not listening"); expect("and doesn't listen", await now("menu-shown"), "Listen again");
 await act("off"); await turn(false); await act("pause"); t = await turn(true); yes("off, then Listen again shows it too", t.took >= 0); expect("and it listens", await now("menu-again"), "Listening");
 await act("off"); await turn(false); await act("test-copied"); await Bun.sleep(300); await act("off"); t = await turn(true, 1500); yes("on while the screen is copied: not shown", t.took < 0);
 await act("test-copied"); await Bun.sleep(2500); yes("nor afterwards by itself", !there()); expect("and it doesn't listen", await now("menu-copied"), "Listen again");
 await act("off"); t = await turn(true); yes("the next press brings it back", t.took >= 0); expect("and it listens", await now("menu-uncopied"), "Listening");
 await act("test-moved"); await Bun.sleep(1800); yes("the screen changed: it hides", !there()); await act("off"); t = await turn(true); yes("the shortcut brings it back", t.took >= 0); expect("still listening", await now("menu-moved"), "Listening");
-await act("pause"); await until("paused"); await act("test-moved"); await Bun.sleep(1800); yes("the same while paused: it hides", !there()); await act("off"); t = await turn(true); yes("the shortcut brings it back", t.took >= 0); expect("it says Paused", await view(), "Paused. Not listening."); expect("and still doesn't listen", await now("menu-moved-paused"), "Listen again");
+await act("pause"); await until("paused"); await act("test-moved"); await Bun.sleep(1800); yes("the same while paused: it hides", !there()); await act("off"); t = await turn(true); yes("the shortcut brings it back", t.took >= 0); expect("it says Paused", await view(), "Paused. Not listening"); expect("and still doesn't listen", await now("menu-moved-paused"), "Listen again");
 await act("pause"); await until("on"); yes("never seen without being hidden from capture", seen === 0);
 await lines("menu-hide"); await pick("Hide the panel"); expect("menu when hidden", await lines("menu-hidden"), "Show the panel");
 await pick("Files"); expect("files from a call", await view(), "Files for this meeting"); await closed(); await Bun.sleep(200);

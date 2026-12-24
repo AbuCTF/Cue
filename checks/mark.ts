@@ -2,7 +2,7 @@
 // The mark of a turn is for what stood on the panel when the other side had finished. Every other line that came up while they were still
 // talking is marked too, the same way, so that a wrong one isn't hidden by a right one after it.
 // On its own it marks saved meetings again: checks/meeting.sh remark <name>... writes <name>.remarked.md and .json, with the old mark beside the new.
-import { readFileSync, writeFileSync } from "fs";
+import { existsSync, readFileSync, writeFileSync } from "fs";
 
 export type Line = { state?: string; line?: string; source?: string; also?: { line: string; source?: string }; after?: number };
 export const words = (s?: Line) => [s?.line, s?.also?.line].filter(Boolean).join(" ");
@@ -86,7 +86,8 @@ if (import.meta.main) {
     const set = tag.split("-")[0];
     const files = set == "brackenfold" ? ["checks/questions/brackenfold.md"] : set == "tollan" ? ["checks/questions/tollan.md"] : ["samples/larkfield/deck.md", "samples/larkfield/security-and-support.md"];
     for (const t of done) t.markBefore = t.markBefore ?? t.mark;
-    await mark(done, documents(root, files));
+    const script = `${root}/checks/questions/${set}.meeting.json`, own = existsSync(script) ? JSON.parse(readFileSync(script, "utf8")).marking : undefined;
+    await mark(done, documents(root, own ?? files));
     const x = totals(done), was: Record<string, number> = {};
     for (const t of done) was[t.markBefore?.verdict] = (was[t.markBefore?.verdict] ?? 0) + 1;
     const head = `${tag}: now ${Object.entries(x.count).map(([k, v]) => `${v} ${k}`).join(", ")}; shown early ${x.early}, of those wrong ${x.earlyWrong}; silent on small talk where the marker wanted a reply ${x.smallTalk}. Before: ${Object.entries(was).map(([k, v]) => `${v} ${k}`).join(", ")}.`;

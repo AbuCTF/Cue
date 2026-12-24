@@ -184,6 +184,12 @@ try {
   // The panel may be told the same line again, to move a highlight in it. That is one reply, from the first time it came.
   const answers = (from: number) => views.filter((v) => v.t >= from && ["answer", "figure", "unknown", "problem", "offline"].includes(v.state)).filter((v, i, a) => !i || words(v) != words(a[i - 1]) || v.state != a[i - 1].state);
   const lines = (got: View[], end: number) => got.map((v) => ({ state: v.state, line: v.line, source: v.source, also: v.also, after: +(v.t - end).toFixed(2) }));
+  // Where the time of the line that stood went. Cue prints what it heard at the moment it asks the model (with CUE_HEARD), and a newer question
+  // replaces the older one, so that line is the answer to the last one before it. Both times are of arrival here.
+  const timed = (from: number, end: number) => {
+    const shown = answers(from).at(-1), ask = shown && heard.filter((h) => h.t >= from && h.t <= shown.t).at(-1);
+    return ask && { asked: +(ask.t - end).toFixed(2), answered: +(shown.t - ask.t).toFixed(2) };
+  };
   // A picture of the panel, for a test of the live way only.
   const waiting = new Map<number, (data: string) => void>();
   ws.onmessage = (e) => { const m = JSON.parse(String(e.data)); waiting.get(m.id)?.(m.result?.data); };
@@ -218,6 +224,7 @@ try {
       if (process.env.CUE_LIVE_TEST) await picture(`${out}/live-${i + 1}.png`);
       const shown = views.filter((v) => v.t >= from).flatMap((v) => (v.line ? words(v) : v.points?.map((p) => p.text) ?? []));
       history.push(`You (or a colleague): ${line.words}`, `Them: ${[...new Set(shown)].join(" ") || "(you didn't catch the reply, carry on)"}`);
+      turn.timed = timed(from, end);
       done.push(turn);
       continue;
     }
@@ -244,6 +251,7 @@ try {
       turn.back = v ? { line: v.line, next: v.next ?? null } : "nothing";
       if (v) await sleep(2);
     }
+    turn.timed = timed(from, end);
     done.push(turn);
     history.push(`You (or a colleague): ${line.words}`, `Them: ${reply || "(says nothing)"}`);
     say(`${turn.n}. [${t.kind}] ${line.words}`);
@@ -274,7 +282,8 @@ function missedWords(said: string, got = "") {
 }
 const facts: any[] = JSON.parse(readFileSync(root + "/data/test/facts.json", "utf8"));
 const used = new Set(facts.map((f) => f.file as string));
-await mark(done, documents(root, SET.files.filter((f) => used.has(f.split("/").at(-1)!))));
+// A set whose documents are not plain text names the same words as text, for the marker.
+await mark(done, documents(root, scripted?.marking ?? SET.files.filter((f) => used.has(f.split("/").at(-1)!))));
 spent += cents() / 100;
 const { count, early, earlyWrong, times, smallTalk } = totals(done);
 for (const t of done) t.wordsWrong = +(missedWords(t.said, t.heard) * 100).toFixed(0);
@@ -282,7 +291,7 @@ const wrongWords = done.reduce((a, t) => a + t.wordsWrong, 0) / done.length;
 const md = [`# Mock meeting, ${tag}: ${done.length} of ${turns.length} turns, ${new Date().toISOString().slice(0, 16)}`,
   `Marks: ${Object.entries(count).map(([k, v]) => `${v} ${k}`).join(", ")}. Reply to the whole question, after the end of speech: ${times.length ? `median ${times[times.length >> 1]} s, slowest ${times.at(-1)} s, ${times.filter((x) => x <= 2).length} of ${times.length} within 2 s` : "none"}. Lines shown while they were still talking: ${early}, of those wrong: ${earlyWrong}. Silent on small talk where the marker wanted a reply: ${smallTalk}. Words heard wrong, on average over the turns: ${wrongWords.toFixed(0)}% (numbers written as digits count too). Spent by the harness: ${(spent * 100).toFixed(2)} cents.`,
   ...done.map((t) => [`\n## ${t.n}. ${t.kind} (${t.voice}, ${t.seconds} s)`, `They said: ${t.said}`, `Cue heard (${t.wordsWrong}% wrong): ${t.heard ?? "(nothing)"}`,
-    `Cue showed: ${t.shown.map((s: any) => `"${words(s) || s.state}" [${[s.source, s.also?.source].filter(Boolean).join(", ") || "no source"}] ${s.after} s after speech ended`).join("; ") || "nothing"}`,
+    `Cue showed: ${t.shown.map((s: any) => `"${words(s) || s.state}" [${[s.source, s.also?.source].filter(Boolean).join(", ") || "no source"}] ${s.after} s after speech ended`).join("; ") || "nothing"}${t.timed ? ` (the last one: asked ${t.timed.asked} s after speech ended, on screen ${t.timed.answered} s after asking)` : ""}`,
     t.pressed && `Pressed "Answer, or more": ${t.pressed.line ? `"${words(t.pressed)}" [${t.pressed.source ?? "no source"}] after ${t.pressed.after} s, marked ${t.pressedVerdict}` : t.pressed}`,
     t.more && `Longer answer: ${t.more.points ? `after ${t.more.after} s: ${t.more.points.map((p: any) => `"${p.line}" [${p.source}]`).join("; ")}` : t.more}`,
     t.back && `Where was I: ${t.back.line ? `"${t.back.line}"${t.back.next ? `, next: "${t.back.next}"` : ""}` : t.back}`,

@@ -22,6 +22,8 @@ async function until(want: string, seconds = 30) {
   }
   say("MISSING:", want); process.exit(1);
 }
+// Cue may be gone before it answers, so nobody waits for the reply.
+const quit = async () => { run(`void __TAURI__.core.invoke("menu", { what: "quit" })`); await Bun.sleep(500); process.exit(0); };
 const press = (label: string) => run(`[...document.querySelectorAll("#panel .layer:not(.old) button")].find((b) => b.innerText.includes(${JSON.stringify(label)})).click()`);
 if (part === "key") {
   await until("Paste your DeepInfra key");
@@ -60,7 +62,7 @@ if (part === "key") {
   const start = await run(`document.querySelector("#panel .layer:not(.old) [data-act=start]").disabled`);
   if (start !== (part === "asks")) fail("Start is " + (start ? "off" : "on"));
   say("OK:", part);
-  await run(`__TAURI__.core.invoke("menu", { what: "quit" })`);
+  await quit();
 } else {
   await until("Files for this meeting");
   const files = ["deck.md", "security-and-support.md", "call-notes.txt"].map((f) => `${root}/samples/larkfield/${f}`).join("|");
@@ -69,8 +71,8 @@ if (part === "key") {
   await press("141"); await until("all checked");
   await run(`__TAURI__.core.invoke("act", { name: "test-add", value: "C:/nothing/missing.pdf" })`); await until("Can't", 10);
   await Bun.sleep(2500); await run(`document.querySelector("[data-value='call-notes.txt']").focus()`); await Bun.sleep(300); await Bun.write(`${pics}/remove.png`, Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64"));
-  await run(`document.querySelector("[data-value='call-notes.txt']").click()`); await Bun.sleep(300); await until("all checked", 20); say("after removing one:", await text());
+  await run(`document.querySelector("[data-value='call-notes.txt']").click()`); await Bun.sleep(300); await until("1 file not used", 20); say("after removing one:", await text());
   await press("Start listening"); await Bun.sleep(1500); say("after start:", (await text()) || "(resting)");
-  await run(`__TAURI__.core.invoke("menu", { what: "quit" })`);
+  await quit();
 }
 process.exit(0);

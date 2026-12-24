@@ -17,8 +17,10 @@
 // { state: "on" }                                         Cue is back and listens
 // { state: "copied",  line }                              "Copied", or why not
 // { state: "key",     problem, busy }                     asks for the DeepInfra key
-// { state: "files",   files: [{ name, facts, problem }], comparing, failed, taken, app, conflict: { question, options: [{ id, value, source }], both, at, of } }
+// { state: "files",   files: [{ name, facts, dropped, cut, problem }], comparing, failed, taken, app, conflict: { question, options: [{ id, value, source }], both, at, of } }
 //                                                         failed: true if comparing them failed, or a text that says why.
+//                                                         dropped: how many facts were left out because Cue didn't find them in the file again. Only if clearly more than usual
+//                                                         cut: true if the file was too long to be read to its end
 //                                                         both: true if they may all be right. That button sends "pick" without an id
 //                                                         at, of: which question this is, from 1, and how many there are
 //                                                         taken: shortcuts that another app has, such as ["Ctrl Alt Enter"]

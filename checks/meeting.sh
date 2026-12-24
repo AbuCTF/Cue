@@ -80,8 +80,16 @@ DEEPINFRA_API_KEY=$(MSYS_NO_PATHCONV=1 wsl.exe -- sh -c 'cat ~/.secrets/deepinfr
 export DEEPINFRA_API_KEY
 # The facts are read afresh each time, because setup.sh and both.sh clear data/test.
 mkdir -p data/test && rm -f data/test/facts.json data/test/both.json data/test/uncompared
-case ${CUE_SET:-larkfield} in larkfield) docs="samples/larkfield/deck.md samples/larkfield/security-and-support.md" ;; *) docs=checks/questions/$CUE_SET.md; [ -f "$docs" ] || { echo "no such set"; exit 1; } ;; esac
-CUE_DATA=1 timeout -s KILL 120 target/meeting/cue.exe facts $docs > target/meeting/facts.log 2>&1 || { cat target/meeting/facts.log; exit 1; }
+# A set with "files" in its meeting.json brings its own documents. With "pick" too, they disagree somewhere, and resolve.ts answers that.
+script=checks/questions/${CUE_SET:-larkfield}.meeting.json
+docs=$([ -f "$script" ] && bun -e 'console.log((JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).files??[]).join(" "))' "$script")
+[ -n "$docs" ] || case ${CUE_SET:-larkfield} in larkfield) docs="samples/larkfield/deck.md samples/larkfield/security-and-support.md" ;; *) docs=checks/questions/$CUE_SET.md; [ -f "$docs" ] || { echo "no such set"; exit 1; } ;; esac
+read_from=$(date +%s)
+CUE_DATA=1 timeout -s KILL 300 target/meeting/cue.exe facts $docs > target/meeting/facts.log 2>&1 || { cat target/meeting/facts.log; exit 1; }
+if [ -f "$script" ] && grep -q '"pick"' "$script"; then
+  echo "Reading and comparing took $(($(date +%s) - read_from)) s" >> target/meeting/facts.log
+  bun checks/resolve.ts "$CUE_SET" >> target/meeting/facts.log 2>&1 || { cat target/meeting/facts.log; exit 1; }
+fi
 [ -n "$live" ] || cat target/meeting/facts.log
 if [ -n "$live" ]; then
   echo "A mock buyer talks through your speakers. Answer aloud or just watch Cue: the next turn comes 8 s after each."

@@ -20,8 +20,8 @@ const words = (text = "", plain) => {
   return list.flatMap((w, i) => (i ? [big[i] && big[i - 1] ? "\u00a0" : " ", node("span", big[i] ? "w n" : "w", w)] : [node("span", big[i] ? "w n" : "w", w)]));
 };
 /** A file name or a source. A long one is in two pieces, so that the middle can give way and not the end. */
-const ends = (tag, name, text = "") => {
-  if ([...text].length <= 40) return node(tag, name, text);
+const ends = (tag, name, text = "", most = 40) => {
+  if ([...text].length <= most) return node(tag, name, text);
   const end = [...text.match(/[^\s_-]*.{14}$/su)[0].trimStart()].slice(-24).join(""); // from the start of a word, if that isn't far
   return node(tag, `${name} ends`, node("span", "", text.slice(0, -end.length)), node("span", "", end));
 };
@@ -53,6 +53,17 @@ const src = (text) => (text ? ends("span", "src", text) : null);
 /** ["Ctrl Alt Enter", "Ctrl Alt Up"] becomes "Ctrl Alt Enter and Up". */
 const several = (keys) => keys.map((k, i) => (i ? k.replace("Ctrl Alt ", "") : k)).join(", ").replace(/, ([^,]*)$/, " and $1");
 const long = (v) => v.conflict.options.some((o) => o.value.length > 12);
+
+/** How many facts, and how many were left out because Cue didn't find them in the file again. Nobody should go into a call thinking they are all there. */
+const count = ({ facts, dropped, cut }) => `${facts === 1 ? "1 fact" : `${facts} facts`}${cut ? ", not read to the end" : dropped ? `, ${dropped} left out` : ""}`;
+/** The line at the bottom. It says "all checked" only if nothing is missing, because the row that says so may be out of sight. */
+const short = (f) => f.dropped || f.cut || (f.problem && /\.\w+$/.test(f.name)); // a row without an ending is no file: the window to choose files failed
+const sum = (files) => {
+  const add = (what) => files.reduce((n, f) => n + (f[what] ?? 0), 0), dropped = files.reduce((n, f) => n + (f.cut ? 0 : f.dropped ?? 0), 0);
+  const some = (n, what) => (n ? `${n} ${n > 1 ? "files" : "file"} ${what}` : "");
+  const more = [some(files.filter((f) => f.problem && short(f)).length, "not used"), some(files.filter((f) => f.cut && !f.problem).length, "not read to the end")].filter(Boolean).join(", ");
+  return count({ facts: add("facts"), dropped }) + (files.some(short) ? "" : ", all checked") + (more && `. ${more}`);
+};
 
 const full = {
   rest: () => [],
@@ -95,16 +106,16 @@ const full = {
     const ready = v.files.some((f) => f.facts) && !v.conflict && !v.comparing && !v.failed && !reading;
     const start = button("start", null, "go", "Start listening");
     start.disabled = !ready;
-    const total = v.files.reduce((n, f) => n + (f.facts ?? 0), 0);
+    const missing = v.files.some(short);
     return [
       node("div", "head", node("h2", "", "Files for this meeting"), button("add", null, "", "Add files")),
-      v.files.length ? node("ul", "", ...v.files.map((f) => node("li", "", ends("span", "", f.name), node("span", f.problem ? "flag" : "", f.problem || (f.facts == null ? "Reading" : f.facts === 1 ? "1 fact" : `${f.facts} facts`)), Object.assign(button("remove", f.name, "remove", "Remove"), { ariaLabel: `Remove ${f.name}` })))) : null,
+      v.files.length ? node("ul", "", ...v.files.map((f) => node("li", "", ends("span", "", f.name, f.dropped || f.cut ? 24 : 40), node("span", f.problem || f.dropped || f.cut ? "flag" : "", f.problem || (f.facts == null ? "Reading" : count(f))), Object.assign(button("remove", f.name, "remove", "Remove"), { ariaLabel: `Remove ${f.name}` })))) : null,
       v.conflict && node("div", `conflict${v.conflict.options.length > 2 || long(v) || v.conflict.options.some((o) => [...o.source].length > 40) ? " rows" : ""}${long(v) ? " long" : ""}`, node("p", "flag", v.conflict.question),
         group(v.conflict.question, ...v.conflict.options.map((o) => button("pick", o.id, "", node("b", "", o.value), ends("small", "", o.source))))),
       v.app !== undefined && v.files.length && !v.conflict ? node("div", "from", node("p", "", "Listen to ", node("b", "", v.app ?? "Everything")), button("listen", null, "", "Change")) : null,
       v.taken?.length && !v.conflict && !v.failed ? node("p", "taken", `${several(v.taken)} ${v.taken.length > 1 ? "are" : "is"} taken. Use Cue’s icon by the clock.`) : null,
       v.failed && v.files.length && !reading && !v.comparing ? node("div", "foot", node("span", "flag", v.failed === true ? "Couldn’t compare your files" : v.failed), node("div", "", button("compare", null, "", "Try again"), start)) :
-      node("div", "foot", node("span", "", !v.files.length ? "Cue answers only from what you add" : ready ? `${total} facts, all checked` : v.conflict ? (v.conflict.of > 1 ? `Question ${v.conflict.at} of ${v.conflict.of}` : "Pick one to go on") : v.comparing ? "Comparing your files" : reading ? "Reading your files" : "Nothing to use in these files"), v.conflict?.both ? node("div", "", button("pick", "", "", v.conflict.options.length > 2 ? "All are right" : "Both are right"), start) : start),
+      node("div", "foot", node("span", ready && missing ? "flag" : "", !v.files.length ? "Cue answers only from what you add" : ready ? sum(v.files) : v.conflict ? (v.conflict.of > 1 ? `Question ${v.conflict.at} of ${v.conflict.of}` : "Pick one to go on") : v.comparing ? "Comparing your files" : reading ? "Reading your files" : "Nothing to use in these files"), v.conflict?.both ? node("div", "", button("pick", "", "", v.conflict.options.length > 2 ? "All are right" : "Both are right"), start) : start),
     ];
   },
   keys: (v) => [node("h2", "", "Shortcuts"), node("ul", "", ...v.keys.map((k) => node("li", "", node("span", "", k.does), k.taken ? node("span", "flag", "Taken, use Cue’s menu") : node("kbd", "", k.keys))))],

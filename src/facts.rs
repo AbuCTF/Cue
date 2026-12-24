@@ -37,6 +37,8 @@ impl Fact {
 pub struct Dropped {
     pub line: String,
     pub why: String,
+    /// Its quote or one of its numbers isn't in the file as Cue read it. Many of these mean that the file was read badly.
+    pub lost: bool,
 }
 
 /// One point of the longer answer.
@@ -96,22 +98,22 @@ pub fn read_facts(reply: &str, file: &str, document: &[Part]) -> (Vec<Fact>, Vec
     let known = digits(&text);
     let (mut kept, mut dropped) = (vec![], vec![]);
     for line in reply.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        let mut drop = |why: String| dropped.push(Dropped { line: line.into(), why });
+        let mut drop = |why: String, lost| dropped.push(Dropped { line: line.into(), why, lost });
         let Ok(mut fact) = serde_json::from_str::<Fact>(line) else {
-            drop("not a fact".into());
+            drop("not a fact".into(), false);
             continue;
         };
         let quote = plain(&fact.quote);
         if quote.is_empty() || !text.contains(&quote) {
-            drop("the quote isn't in the document".into());
+            drop("the quote isn't in the document".into(), !quote.is_empty());
         } else if let Some(n) = digits(&fact.says).into_iter().find(|n| !known.contains(n)) {
-            drop(format!("{n} isn't in the document"));
+            drop(format!("{n} isn't in the document"), true);
         } else if let Some(n) = unit_missing(&fact.says, parts.iter().find(|p| p.contains(&quote)).unwrap_or(&text)) {
-            drop(format!("{n} has no unit, and the table's heading has one"));
+            drop(format!("{n} has no unit, and the table's heading has one"), false);
         } else if let Some(y) = far_year(&fact.says, &quote, &parts) {
-            drop(format!("{y} isn't near the quote"));
+            drop(format!("{y} isn't near the quote"), false);
         } else if fact.id.is_empty() || !fact.id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') {
-            drop("unusable id".into());
+            drop("unusable id".into(), false);
         } else {
             fact.asked = fact.asked.filter(|a| digits(a).is_empty() && !a.contains(['{', '\n']) && a.len() < 300);
             fact.file = file.into();
@@ -1105,6 +1107,7 @@ sure, here are the facts"#;
         assert_eq!(kept.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["runway"]);
         assert_eq!(kept[0].source(), "Pitch deck, page 2");
         assert_eq!(dropped.len(), 3);
+        assert_eq!(dropped.iter().filter(|d| d.lost).count(), 2);
     }
 
     #[test]

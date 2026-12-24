@@ -10,6 +10,7 @@ pub const NO_CONNECTION: &str = "Couldn't reach DeepInfra.";
 const REFUSED: &str = "DeepInfra refused the key.";
 const NO_CREDIT: &str = "The DeepInfra account has no credit.";
 
+pub const TOO_SLOW: &str = "DeepInfra took too long.";
 pub const CUT_OFF: &str = "DeepInfra's reply was cut off.";
 
 /// True for a problem that asking again can't solve.
@@ -18,6 +19,11 @@ pub fn lasts(problem: &str) -> bool {
 }
 
 /// True only if the model stopped by itself. DeepInfra doesn't describe finish_reason, so the length counts as well.
+/// How long a whole reply may take. 12,000 tokens took 50 seconds on 24 December 2026, so a long file needs more than the usual minute.
+fn patience(most: u32) -> Duration {
+    Duration::from_secs(if most >= 8000 { 180 } else { 60 })
+}
+
 fn finished(reply: &Value, most: u32) -> bool {
     reply["choices"][0]["finish_reason"] == "stop" && reply["usage"]["completion_tokens"].as_u64().is_none_or(|n| n < u64::from(most))
 }
@@ -53,10 +59,16 @@ impl Model {
     }
 
     pub async fn ask(&self, system: &str, user: &str, most: u32) -> Result<String, String> {
-        self.send(system, user, most).await.map(|(text, _)| text)
+        // During a call, too slow is the same as no connection.
+        self.send(system, user, most).await.map(|(text, _)| text).map_err(|e| if e == TOO_SLOW { NO_CONNECTION.into() } else { e })
     }
 
     /// For lists, where something missing has to be noticed.
+    /// The reply, and whether it is whole. False if the model had more to say than `most`.
+    pub async fn ask_long(&self, system: &str, user: &str, most: u32) -> Result<(String, bool), String> {
+        self.send(system, user, most).await
+    }
+
     pub async fn ask_whole(&self, system: &str, user: &str, most: u32) -> Result<String, String> {
         self.send(system, user, most).await.and_then(|(text, finished)| if finished { Ok(text) } else { Err(CUT_OFF.into()) })
     }
@@ -68,7 +80,7 @@ impl Model {
             "messages": [{ "role": "system", "content": system }, { "role": "user", "content": user }],
         });
         // Error texts name the address, never the key.
-        let reply = self.http.post(format!("{URL}/chat/completions")).bearer_auth(&self.key).json(&body).send().await.map_err(|_| NO_CONNECTION)?;
+        let reply = self.http.post(format!("{URL}/chat/completions")).bearer_auth(&self.key).json(&body).timeout(patience(most)).send().await.map_err(|e| if e.is_timeout() { TOO_SLOW } else { NO_CONNECTION })?;
         if !reply.status().is_success() {
             return Err(match reply.status().as_u16() {
                 401 | 403 => REFUSED.into(),
@@ -77,7 +89,7 @@ impl Model {
                 n => format!("DeepInfra answered {n}."),
             });
         }
-        let v: Value = reply.json().await.map_err(|e| e.to_string())?;
+        let v: Value = reply.json().await.map_err(|e| if e.is_timeout() { TOO_SLOW.into() } else { e.to_string() })?;
         v["choices"][0]["message"]["content"].as_str().map(|text| (text.to_string(), finished(&v, most))).ok_or_else(|| "DeepInfra sent an empty reply.".into())
     }
 

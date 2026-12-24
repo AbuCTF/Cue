@@ -4,6 +4,7 @@ use crate::facts::{Fact, can_differ, numbers, read_facts, unique, written};
 use crate::key;
 use crate::model::{Model, lasts};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
@@ -15,6 +16,8 @@ const UNCOMPARED: &str = "uncompared";
 /// The file is there, even if it is empty, once a round has ended without a question. Before 0.1.15 a comparison could fail unnoticed,
 /// so saved facts without it are compared once more.
 const BOTH: &str = "both.json";
+/// What is missing from the facts of a file, for the files where something is.
+const MISSING: &str = "missing.json";
 
 /// From so many questions on, each one gets a second look first. With fewer, only those without any number do: there the search takes
 /// "nothing for Infor yet" and "a ready-made SAP connector" for a contradiction, and the second look lost no real one.
@@ -31,7 +34,7 @@ pub enum Act {
     NotPicked(String),
     Remove(String),
     /// With the number that `Add` gave this file, because the same name can be added again while the old one is still being read.
-    Read { name: String, number: u32, facts: Result<Vec<Fact>, String> },
+    Read { name: String, number: u32, facts: Result<Reading, String> },
     Compared { round: u32, conflicts: Result<Vec<Conflict>, String> },
     /// Compare the same files again, after it failed.
     Compare,
@@ -58,10 +61,22 @@ enum Check {
     Failed(Value),
 }
 
+/// What came out of a file.
+#[derive(Default)]
+pub struct Reading {
+    facts: Vec<Fact>,
+    /// How many facts were left out because Cue didn't find them in the file again. 0 if it is no more than usual.
+    dropped: usize,
+    /// The file was too long to be read to the end.
+    cut: bool,
+}
+
 struct File {
     name: String,
     number: u32,
     facts: Option<Vec<Fact>>,
+    dropped: usize,
+    cut: bool,
     problem: Option<String>,
 }
 
@@ -121,10 +136,10 @@ impl<F: FnMut(Value)> Setup<F> {
                         let number = round;
                         let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
                         files.retain(|f| f.name != name); // a newer copy replaces the old one
-                        files.push(File { name: name.clone(), number, facts: None, problem: None });
+                        files.push(File { name: name.clone(), number, facts: None, dropped: 0, cut: false, problem: None });
                         let (m, tx) = (m.clone(), self.tx.clone());
                         self.runtime.spawn(async move {
-                            let facts = read_file(&m, &path, &name).await;
+                            let facts = read_whole(&m, &path, &name).await;
                             let _ = tx.send(Act::Read { name, number, facts });
                         });
                     }
@@ -132,7 +147,7 @@ impl<F: FnMut(Value)> Setup<F> {
                 }
                 Act::NotPicked(problem) => {
                     files.retain(|f| f.name != PICKING);
-                    files.push(File { name: PICKING.into(), number: 0, facts: Some(vec![]), problem: Some(problem) }); // no facts, so it is never saved
+                    files.push(File { name: PICKING.into(), number: 0, facts: Some(vec![]), dropped: 0, cut: false, problem: Some(problem) }); // no facts, so it is never saved
                     self.files(&files, &conflicts, answered, &check);
                 }
                 Act::Read { .. } | Act::Remove(_) => {
@@ -142,7 +157,7 @@ impl<F: FnMut(Value)> Setup<F> {
                             // Removed meanwhile, or replaced by a newer copy.
                             let Some(f) = files.iter_mut().find(|f| f.name == name && f.number == number) else { continue };
                             match facts {
-                                Ok(v) => f.facts = Some(v),
+                                Ok(r) => (f.facts, f.dropped, f.cut) = (Some(r.facts), r.dropped, r.cut),
                                 Err(e) => (f.facts, f.problem) = (Some(vec![]), Some(e)),
                             }
                         }
@@ -152,6 +167,7 @@ impl<F: FnMut(Value)> Setup<F> {
                         let all = everything(&files);
                         mark(&self.data, !all.is_empty());
                         save(&self.data, &all);
+                        save_missing(&self.data, &files);
                         (check, conflicts, answered) = (self.compare(model.as_ref(), &files, &mut round), vec![], 0);
                     }
                     self.files(&files, &conflicts, answered, &check);
@@ -238,7 +254,7 @@ impl<F: FnMut(Value)> Setup<F> {
 
     fn files(&mut self, files: &[File], conflicts: &[Conflict], answered: usize, check: &Check) {
         let all = everything(files);
-        let list: Vec<Value> = files.iter().map(|f| json!({ "name": f.name, "facts": f.facts.as_ref().map(Vec::len), "problem": f.problem })).collect();
+        let list: Vec<Value> = files.iter().map(|f| json!({ "name": f.name, "facts": f.facts.as_ref().map(Vec::len), "dropped": f.dropped, "cut": f.cut, "problem": f.problem })).collect();
         let conflict = conflicts.first().map(|c| {
             let of: Vec<&Fact> = c.ids.iter().filter_map(|id| all.iter().find(|f| f.id == *id)).collect();
             let options: Vec<Value> = of.iter().map(|f| json!({ "id": f.id, "value": differs(f, &of), "source": f.source() })).collect();
@@ -266,11 +282,15 @@ fn everything(files: &[File]) -> Vec<Fact> {
 
 fn open_saved(path: &Path) -> Vec<File> {
     let facts: Vec<Fact> = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let missing: BTreeMap<String, (usize, bool)> = std::fs::read_to_string(path.with_file_name(MISSING)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     let mut files: Vec<File> = vec![];
     for fact in facts {
         match files.iter_mut().find(|f| f.name == fact.file) {
             Some(f) => f.facts.get_or_insert_default().push(fact),
-            None => files.push(File { name: fact.file.clone(), number: 0, facts: Some(vec![fact]), problem: None }),
+            None => {
+                let (dropped, cut) = missing.get(&fact.file).copied().unwrap_or_default();
+                files.push(File { name: fact.file.clone(), number: 0, facts: Some(vec![fact]), dropped, cut, problem: None });
+            }
         }
     }
     files
@@ -285,6 +305,16 @@ pub fn save(data: &Path, facts: &[Fact]) {
     let (settled, known) = (both(data), facts.iter().map(mark_of).collect::<Vec<_>>());
     if settled.iter().any(|p| !p.iter().all(|m| known.contains(m))) {
         save_both(data, &settled.into_iter().filter(|p| p.iter().all(|m| known.contains(m))).collect::<Vec<_>>());
+    }
+}
+
+/// The facts are only as good as the file was read, so this has to be known after a restart too.
+fn save_missing(data: &Path, files: &[File]) {
+    let missing: BTreeMap<&str, (usize, bool)> = files.iter().filter(|f| f.dropped > 0 || f.cut).map(|f| (f.name.as_str(), (f.dropped, f.cut))).collect();
+    let path = data.join(MISSING);
+    let done = if !missing.is_empty() { std::fs::write(&path, serde_json::to_string(&missing).unwrap_or_default()) } else if path.exists() { std::fs::remove_file(&path) } else { Ok(()) };
+    if let Err(e) = done {
+        eprintln!("couldn't note what is missing from the files: {e}");
     }
 }
 
@@ -328,15 +358,32 @@ fn mark(data: &Path, uncompared: bool) {
 }
 
 pub async fn read_file(model: &Model, path: &Path, name: &str) -> Result<Vec<Fact>, String> {
+    read_whole(model, path, name).await.map(|r| r.facts)
+}
+
+/// The facts of a file, and what the person has to know about the rest.
+async fn read_whole(model: &Model, path: &Path, name: &str) -> Result<Reading, String> {
     let parts = {
         let path = path.to_path_buf(); // a long PDF takes a while to read
         tokio::task::spawn_blocking(move || crate::document::read(&path)).await.map_err(|_| "This file is damaged or locked")??
     };
     let text = parts.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join("\n\n");
-    let reply = model.ask(include_str!("../prompts/facts.txt"), &format!("Document: {name}\n\n{text}"), 8000).await?;
+    // A reply that was cut off can end in the middle of a fact. Such a line is no JSON, so `read_facts` drops it.
+    let (reply, whole) = model.ask_long(include_str!("../prompts/facts.txt"), &format!("Document: {name}\n\n{text}"), 8000).await?;
     let (kept, dropped) = read_facts(&reply, name, &parts);
     dropped.iter().for_each(|d| eprintln!("{name}: dropped, {}: {}", d.why, d.line));
-    if kept.is_empty() { Err("No facts found".into()) } else { Ok(kept) }
+    let lost = left_out(kept.len(), dropped.iter().filter(|d| d.lost).count());
+    match kept.is_empty() {
+        true if lost > 0 => Err("Couldn’t read the numbers".into()),
+        true => Err("No facts found".into()),
+        false => Ok(Reading { facts: kept, dropped: lost, cut: !whole }),
+    }
+}
+
+/// How many facts to tell the person about: only clearly more than usual, or people learn to look past it.
+/// Measured on 24 December 2026: files that were read well lose 0 to 2 facts, 5% at most. PDFs whose numbers were torn apart lose 6 to 22, two thirds or more.
+fn left_out(kept: usize, lost: usize) -> usize {
+    if lost >= 3 && lost * 10 >= kept + lost { lost } else { 0 }
 }
 
 /// Finds facts that can't both be right. No conflicts means the model said so. If that isn't certain, it is an error.
@@ -627,6 +674,24 @@ mod tests {
     }
 
     #[test]
+    fn what_is_missing_from_a_file_is_still_known_after_a_restart() {
+        assert_eq!([(20, 0), (20, 2), (76, 3), (31, 60), (0, 6)].map(|(kept, lost)| left_out(kept, lost)), [0, 0, 0, 60, 6]);
+        let row = |v: &[Value], i: usize| { let f = &v.last().unwrap()["files"][i]; (f["dropped"].as_u64().unwrap(), f["cut"].as_bool().unwrap()) };
+        let (_, _, data) = run_setup("dropped", vec![]);
+        let read = |number, dropped, cut| Act::Read { name: "plan.md".into(), number, facts: Ok(Reading { facts: vec![fact("plan", "We have 141 customers.")], dropped, cut }) };
+        let (_, views) = run_in(&data, vec![add_plan(), read(1, 60, false)]);
+        assert!(row(&views, 0) == (0, false) && row(&views, 1) == (60, false));
+        assert_eq!(row(&run_in(&data, vec![Act::Files]).1, 1), (60, false));
+        run_in(&data, vec![add_plan(), read(2, 0, true)]);
+        assert_eq!(row(&run_in(&data, vec![Act::Files]).1, 1), (0, true));
+        // A better copy of the file, or none any more: nothing is left of it.
+        let (_, views) = run_in(&data, vec![add_plan(), read(2, 0, false)]);
+        assert!(row(&views, 1) == (0, false) && !data.join(MISSING).exists());
+        run_in(&data, vec![add_plan(), read(2, 60, true), Act::Remove("plan.md".into())]);
+        assert!(!data.join(MISSING).exists());
+    }
+
+    #[test]
     fn closing_cue_does_not_skip_the_comparison() {
         let (_, _, data) = run_setup("restart", vec![]);
         let compared = |conflicts| Act::Compared { round: 1, conflicts };
@@ -639,7 +704,7 @@ mod tests {
         let (facts, _) = run_in(&data, vec![compared(Ok(vec![])), Act::Start]);
         assert!(facts.is_some() && !data.join(UNCOMPARED).exists());
         // A new set of files has to be compared again.
-        run_in(&data, vec![Act::Add(vec!["plan.md".into()]), Act::Read { name: "plan.md".into(), number: 1, facts: Ok(vec![fact("plan", "We have 141 customers.")]) }]);
+        run_in(&data, vec![Act::Add(vec!["plan.md".into()]), Act::Read { name: "plan.md".into(), number: 1, facts: Ok(Reading { facts: vec![fact("plan", "We have 141 customers.")], ..Default::default() }) }]);
         assert!(data.join(UNCOMPARED).exists());
     }
 
@@ -660,7 +725,7 @@ mod tests {
     }
 
     fn plan_read(number: u32, says: &str) -> Act {
-        Act::Read { name: "plan.md".into(), number, facts: Ok(vec![fact("plan", says)]) }
+        Act::Read { name: "plan.md".into(), number, facts: Ok(Reading { facts: vec![fact("plan", says)], ..Default::default() }) }
     }
 
     const NEW: &str = "We have 138 customers in all.";
@@ -697,7 +762,7 @@ mod tests {
     #[test]
     fn a_removed_file_that_is_read_late_changes_nothing() {
         let data = two_files("added-removed");
-        let late = Act::Read { name: "notes.md".into(), number: 1, facts: Ok(vec![]) };
+        let late = Act::Read { name: "notes.md".into(), number: 1, facts: Ok(Reading::default()) };
         let (_, views) = run_in(&data, vec![Act::Add(vec!["notes.md".into()]), Act::Remove("notes.md".into()), found(2, &["deck", "plan"]), late]);
         assert!(views.last().unwrap()["conflict"].is_object(), "the question about the others stays");
     }
@@ -756,7 +821,7 @@ mod tests {
     #[test]
     fn a_picker_that_was_closed_shows_why_once_and_start_still_works() {
         let (facts, views, _) = run_setup("start", vec![Act::NotPicked("first".into()), Act::NotPicked("second".into()), Act::Start]);
-        let rows = json!([{ "name": "deck.md", "facts": 1, "problem": null }, { "name": PICKING, "facts": 0, "problem": "second" }]);
+        let rows = json!([{ "name": "deck.md", "facts": 1, "dropped": 0, "cut": false, "problem": null }, { "name": PICKING, "facts": 0, "dropped": 0, "cut": false, "problem": "second" }]);
         assert_eq!(views.last().unwrap()["files"], rows);
         assert_eq!(facts.unwrap().iter().map(|f| f.file.as_str()).collect::<Vec<_>>(), ["deck.md"]);
     }
@@ -765,7 +830,7 @@ mod tests {
     fn a_picker_that_was_closed_is_never_saved_and_is_not_enough_to_start() {
         // Removing the only file saves what is left.
         let (facts, views, data) = run_setup("saved", vec![Act::NotPicked("why".into()), Act::Remove("deck.md".into()), Act::Start]);
-        assert_eq!(views.last().unwrap()["files"], json!([{ "name": PICKING, "facts": 0, "problem": "why" }]));
+        assert_eq!(views.last().unwrap()["files"], json!([{ "name": PICKING, "facts": 0, "dropped": 0, "cut": false, "problem": "why" }]));
         assert!(facts.is_none());
         assert_eq!(std::fs::read_to_string(data.join("facts.json")).unwrap(), "[]");
     }
