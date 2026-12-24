@@ -26,6 +26,47 @@ pub struct Panel {
     state: &'static Mutex<State>, // one panel, for as long as the app runs
 }
 
+/// Where the panel hangs. Zoom, Teams and Meet put a bar of their own at the top centre while the screen is shared.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Side {
+    Left,
+    #[default]
+    Middle,
+    Right,
+    /// In the middle, but under the bar, because there is no room beside it.
+    Below,
+}
+
+impl Side {
+    pub fn name(self) -> &'static str {
+        ["left", "middle", "right", "below"][self as usize]
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        [Self::Left, Self::Middle, Self::Right, Self::Below].into_iter().find(|s| s.name() == name)
+    }
+
+    /// One step to the left or the right.
+    pub fn next(self, right: bool) -> Self {
+        match (self, right) {
+            (Self::Left, true) | (Self::Right, false) => Self::Middle,
+            (_, true) => Self::Right,
+            (_, false) => Self::Left,
+        }
+    }
+}
+
+// All before the display's scaling. The bar's size is a guess: nobody has measured it in a real call yet.
+const HALF_BAR: i32 = 320;
+const BAR_HEIGHT: i32 = 56;
+const GAP: i32 = 16;
+/// Stays free at the edge of the screen, for the buttons of the window there.
+const BUTTONS: i32 = 150;
+/// The least room beside the bar that is of any use.
+const LEAST: i32 = 300;
+/// The page leaves this much around the panel for its shadow.
+const SHADOW: i32 = 8;
+
 /// How the panel should be. Any thread may change it, but only the window's own thread acts on it. The lock is never held while
 /// Windows is asked to do something, because Windows may wait for that thread, which may be waiting for the lock.
 #[derive(Clone, Default)]
@@ -36,7 +77,9 @@ struct State {
     moved: bool, // not wanted because the screen changed, not because the person hid it
     screen: String, // the display's name, or empty for the main one
     call: Option<Monitors>, // where the panel was when the call began, or when it was last brought back
+    side: Side, // where the page has drawn it for, so the window moves only once the page has
     typing: bool, // a setup screen is up: it can be clicked and typed into
+    clicks: bool, // the list of apps is up during a call: it can be clicked, but the keyboard stays where it is
     changes: u32,
 }
 
@@ -53,7 +96,7 @@ static OTHER: AtomicIsize = AtomicIsize::new(0);
 impl Panel {
     /// Takes over a window that has never been shown. Called on the thread that made it.
     pub fn new(hwnd: HWND, screen: String) -> Self {
-        let state: &'static _ = Box::leak(Box::new(Mutex::new(State { size: (122, 5), room: ROOM, wanted: true, moved: false, screen, call: None, typing: false, changes: 0 })));
+        let state: &'static _ = Box::leak(Box::new(Mutex::new(State { size: (122, 5), room: ROOM, wanted: true, moved: false, screen, call: None, side: Side::Middle, typing: false, clicks: false, changes: 0 })));
         // SAFETY: plain calls on a window this app owns. The state is never freed, so `on_message` can always read it.
         unsafe {
             let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
@@ -83,10 +126,16 @@ impl Panel {
     }
 
     /// Setup screens can be clicked, and need the keyboard then. During a call the panel can never take it, and the mouse passes through.
-    pub fn typing(&self, on: bool) {
-        if self.state.lock().unwrap().typing != on {
-            self.change(false, |s| s.typing = on);
+    /// True if that has changed something.
+    pub fn typing(&self, on: bool, clicks: bool) -> bool {
+        let changes = {
+            let s = self.state.lock().unwrap();
+            (s.typing, s.clicks) != (on, clicks)
+        };
+        if changes {
+            self.change(false, |s| (s.typing, s.clicks) = (on, clicks));
         }
+        changes
     }
 
     /// Takes the keyboard for the setup screens. Only after `may_take_keyboard` said yes. Windows can refuse, and that is the end of it.
@@ -111,8 +160,26 @@ impl Panel {
         }
     }
 
-    pub fn resize(&self, w: i32, h: i32) {
-        self.change(false, |s| s.size = (w.clamp(1, 2000), h.clamp(1, 1200)));
+    pub fn resize(&self, w: i32, h: i32, side: Side) {
+        self.change(false, |s| (s.size, s.side) = ((w.clamp(1, 2000), h.clamp(1, 1200)), side));
+    }
+
+    /// Where the page should draw it if the person wants it there, and how wide it may get. Nothing if it has all the room it needs.
+    /// The setup screens are always in the middle, because they are wider and there is no call yet.
+    pub fn room(&self, wish: Side) -> (Side, Option<i32>) {
+        let s = self.state.lock().unwrap().clone();
+        let beside = if s.typing || s.clicks || wish == Side::Middle { None } else { pick_screen(&s.screen).map(|x| x.beside()) };
+        match beside {
+            None => (Side::Middle, None),
+            Some(room) if room < LEAST || wish == Side::Below => (Side::Below, None),
+            Some(room) => (wish, Some(room)),
+        }
+    }
+
+    /// The monitor that the panel is on, as Windows calls it.
+    pub fn monitor(&self) -> Option<String> {
+        let name = self.state.lock().unwrap().screen.clone();
+        pick_screen(&name).and_then(|s| monitor_behind(&s.name))
     }
 
     /// For a window without a page, which is always exactly as wide as what it shows.
@@ -236,11 +303,12 @@ fn stay_away(state: &Mutex<State>, seen: u32) -> bool {
 const AWAY: isize = (WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0) as isize;
 
 /// Looked at every time the panel is placed, so nothing that changes the window's style can undo it for long.
-fn stay_out(hwnd: HWND, out: bool) {
+fn stay_out(hwnd: HWND, typing: bool, clicks: bool) {
     // SAFETY: plain calls on a window this app owns.
     unsafe {
         let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        let next = if out { style | AWAY } else { style & !AWAY };
+        let away = if typing { 0 } else if clicks { WS_EX_NOACTIVATE.0 as isize } else { AWAY };
+        let next = style & !AWAY | away;
         if next != style {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
         }
@@ -248,22 +316,19 @@ fn stay_out(hwnd: HWND, out: bool) {
 }
 
 fn place_once(hwnd: HWND, s: &State, raise: bool, exposed: bool) {
-    stay_out(hwnd, !s.typing);
+    stay_out(hwnd, s.typing, s.clicks);
     if !s.wanted || exposed || !private(hwnd) {
         return hide(hwnd);
     }
     let Some(screen) = pick_screen(&s.screen) else { return };
     let m = screen.all;
-    // Never bigger than the display, because Windows may refuse that and then it would never be right.
-    let (w, h) = (screen.scale(s.size.0).min(m.right - m.left), screen.scale(s.size.1).min(m.bottom - m.top));
-    let room = screen.scale(s.room).min(m.right - m.left).max(w);
-    let next = RECT { left: (room - w) / 2, top: 0, right: room - (room - w) / 2, bottom: h };
     let aside = crate::test_switch("CUE_ASIDE").unwrap_or(0.0) as i32;
-    let x = m.left + (m.right - m.left - room) / 2 + aside;
-    let spot = RECT { left: x, top: m.top, right: x + room, bottom: m.top + h };
+    let (mut spot, next) = screen.lay(s.side, s.size, s.room);
+    (spot.left, spot.right) = (spot.left + aside, spot.right + aside);
     let was = spot_of(hwnd);
-    if shown(hwnd) && !(m.left..m.right).contains(&((was.left + was.right) / 2 - aside)) {
-        hide(hwnd); // it goes to another display, where everything about it can be another size
+    let elsewhere = !(m.left..m.right).contains(&((was.left + was.right) / 2 - aside)); // on another display everything about it can be another size
+    if shown(hwnd) && (elsewhere || (was.left, was.right, was.top) != (spot.left, spot.right, spot.top)) {
+        hide(hwnd); // the window and the cut can't move in one step, so nobody sees it in between
     }
     let showing = shown(hwnd);
     if !showing && !put(hwnd, spot, SWP_NOACTIVATE | SWP_NOZORDER) {
@@ -510,7 +575,7 @@ pub fn notice(screen: String) {
     let Ok(hwnd) = made else { return };
     let panel = Panel::new(hwnd, screen);
     panel.no_room();
-    panel.resize(NOTICE_SIZE.0, NOTICE_SIZE.1);
+    panel.resize(NOTICE_SIZE.0, NOTICE_SIZE.1, Side::Middle);
     let since = Instant::now();
     while since.elapsed() < Duration::from_secs(10) {
         let mut msg = MSG::default();
@@ -619,6 +684,31 @@ struct Screen {
 impl Screen {
     fn scale(&self, v: i32) -> i32 {
         (f64::from(v) * f64::from(self.dpi) / 96.0).ceil() as i32
+    }
+
+    /// The width that is free on each side of a sharing bar, before the scaling.
+    fn beside(&self) -> i32 {
+        (self.all.right - self.all.left) * 96 / self.dpi as i32 / 2 - HALF_BAR - GAP - BUTTONS
+    }
+
+    /// Where the window goes, and which part of it is there at all. Beside the bar, the panel's edge next to it never moves.
+    fn lay(&self, side: Side, size: (i32, i32), room: i32) -> (RECT, RECT) {
+        let (m, wide) = (self.all, self.all.right - self.all.left);
+        // Never bigger than the display, because Windows may refuse that and then it would never be right.
+        let (w, h) = (self.scale(size.0).min(wide), self.scale(size.1).min(m.bottom - m.top));
+        let (middle, off) = (m.left + wide / 2, self.scale(HALF_BAR + GAP) - self.scale(SHADOW));
+        let beside = self.scale(self.beside() + 2 * SHADOW).max(w);
+        let (left, room, cut) = match side {
+            Side::Left => (middle - off - beside, beside, beside - w),
+            Side::Right => (middle + off, beside, 0),
+            Side::Middle | Side::Below => {
+                let room = self.scale(room).min(wide).max(w);
+                (m.left + (wide - room) / 2, room, (room - w) / 2)
+            }
+        };
+        let top = m.top + if side == Side::Below { self.scale(BAR_HEIGHT) } else { 0 };
+        let right = if matches!(side, Side::Middle | Side::Below) { room - cut } else { cut + w };
+        (RECT { left, top, right: left + room, bottom: top + h }, RECT { left: cut, top: 0, right, bottom: h })
     }
 }
 
@@ -1008,7 +1098,7 @@ mod tests {
                 }
             });
             for i in 0.. {
-                panel.resize(100 + i % 50, 40);
+                panel.resize(100 + i % 50, 40, Side::Middle);
                 let mut msg = MSG::default();
                 // SAFETY: `msg` lives on this stack and the window is this thread's own.
                 while unsafe { PeekMessageW(&mut msg, Some(hwnd), 0, 0, PM_REMOVE) }.as_bool() {}
@@ -1033,6 +1123,36 @@ mod tests {
 
     const LEFT: Option<(i32, i32)> = Some((0, 0));
     const RIGHT: Option<(i32, i32)> = Some((2560, 0));
+
+    #[test]
+    fn beside_a_sharing_bar_the_near_edge_never_moves() {
+        let screen = |w: i32, dpi: u32| Screen { name: String::new(), main: true, all: RECT { left: 100, top: 0, right: 100 + w, bottom: 1080 }, work: RECT::default(), dpi };
+        // On the page the panel is SHADOW away from what is cut out.
+        let ends = |s: &Screen, side, w| {
+            let (window, cut) = s.lay(side, (w + 2 * SHADOW, 47), ROOM);
+            assert!(cut.left >= 0 && cut.right <= window.right - window.left && window.left >= s.all.left && window.right <= s.all.right, "{side:?} {w}: {window:?} {cut:?}");
+            (window.left + cut.left + s.scale(SHADOW), window.left + cut.right - s.scale(SHADOW), window.top)
+        };
+        let plain = screen(1920, 96);
+        assert_eq!(plain.beside(), 474);
+        for w in [60, 200, 474] {
+            assert_eq!(ends(&plain, Side::Right, w), (100 + 960 + 336, 100 + 960 + 336 + w, 0));
+            assert_eq!(ends(&plain, Side::Left, w), (100 + 960 - 336 - w, 100 + 960 - 336, 0));
+        }
+        assert_eq!(ends(&plain, Side::Middle, 200), (100 + 860, 100 + 1060, 0));
+        assert_eq!(ends(&plain, Side::Below, 200), (100 + 860, 100 + 1060, BAR_HEIGHT));
+        let large = screen(3840, 144); // 2560 wide before the scaling
+        assert_eq!((large.beside(), ends(&large, Side::Right, 400).0), (794, 100 + 1920 + 504));
+        assert!(screen(1920, 144).beside() < LEAST);
+    }
+
+    #[test]
+    fn a_step_goes_to_the_next_side_and_no_further() {
+        use Side::*;
+        assert_eq!([Left, Middle, Right].map(|s| s.next(true)), [Middle, Right, Right]);
+        assert_eq!([Left, Middle, Right].map(|s| s.next(false)), [Left, Left, Middle]);
+        assert!([Left, Middle, Right, Below].iter().all(|s| Side::named(s.name()) == Some(*s)) && Side::named("top").is_none());
+    }
 
     #[test]
     fn extended_displays_are_safe() {

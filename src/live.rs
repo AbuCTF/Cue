@@ -23,13 +23,15 @@ pub const BRIEF: Duration = Duration::from_secs(3); // for "Listening" and the l
 const TRIES: u32 = 8;
 
 /// What they do, and how they are called. Only keys that a small keyboard without F keys, Home and End has too.
-pub const KEYS: [(&str, &str); 6] = [
+pub const KEYS: [(&str, &str); 8] = [
     ("Turn Cue off or on", "Ctrl Alt Esc"),
     ("Answer, or more", "Ctrl Alt Enter"),
     ("Where was I", "Ctrl Alt Backspace"),
     ("Copy the answer", "Ctrl Alt G"),
     ("Fainter", "Ctrl Alt Down"),
     ("Stronger", "Ctrl Alt Up"),
+    ("Move the panel left", "Ctrl Alt Left"),
+    ("Move the panel right", "Ctrl Alt Right"),
 ];
 
 /// What doesn't wait behind the sound that has piled up, so it has a channel of its own. With the moment it was asked for.

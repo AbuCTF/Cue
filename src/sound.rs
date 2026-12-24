@@ -81,9 +81,9 @@ impl Hearing {
     }
 }
 
-/// Listens until `send` returns false. If it can't, it says so in `hearing` and keeps trying, but never listens to anything else instead.
+/// Listens until `send` returns false. To everything, or to the app that `only` names. If it can't, it says so in `hearing` and keeps trying, but never listens to anything else instead.
 /// Records only while the gate is on. `send` gets the number of the stretch that the sound is from.
-pub fn listen(only: Option<App>, gate: &Gate, hearing: &Hearing, mut send: impl FnMut(u32, Vec<f32>) -> bool) {
+pub fn listen(only: impl Fn() -> Option<App>, gate: &Gate, hearing: &Hearing, mut send: impl FnMut(u32, Vec<f32>) -> bool) {
     // SAFETY: called once on a thread of its own.
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -99,6 +99,7 @@ pub fn listen(only: Option<App>, gate: &Gate, hearing: &Hearing, mut send: impl 
             std::thread::sleep(Duration::from_millis(50));
             continue;
         }
+        let only = only(); // it changes only together with the stretch
         let app = only.as_ref().map(|a| (a, a.running()));
         let ended = match &app {
             Some((_, None)) => true,

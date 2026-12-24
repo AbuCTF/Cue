@@ -616,7 +616,7 @@ dependencies = [
 
 [[package]]
 name = "cue"
-version = "0.1.30"
+version = "0.1.31"
 dependencies = [
  "calamine",
  "libloading",
@@ -631,6 +631,7 @@ dependencies = [
  "tokio",
  "windows",
  "windows-core",
+ "windows-version",
  "zip",
 ]
 

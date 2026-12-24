@@ -18,12 +18,15 @@ mod sound;
 mod speech;
 mod window;
 
+use apps::{App, Row};
 use facts::{Fact, Sheet};
 use live::{BRIEF, Event, KEYS, Live, Soon};
 use model::Model;
 use serde_json::Value;
+use std::collections::HashMap;
 use setup::{Act, Setup};
 use speech::Speech;
+use window::Side;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, mpsc};
@@ -216,13 +219,13 @@ fn read_wav(path: &Path) -> Result<Vec<f32>> {
 }
 
 #[tauri::command]
-fn size(shared: tauri::State<Arc<Shared>>, w: i32, h: i32) {
-    shared.panel.resize(w, h);
+fn size(shared: tauri::State<Arc<Shared>>, w: i32, h: i32, side: Option<String>) {
+    shared.panel.resize(w, h, side.and_then(|s| Side::named(&s)).unwrap_or_default());
 }
 
 /// A button on a setup screen.
 #[tauri::command]
-fn act(shared: tauri::State<Arc<Shared>>, name: &str, value: String) {
+fn act(app: AppHandle, shared: tauri::State<Arc<Shared>>, name: &str, value: String) {
     let acts = &shared.acts;
     let _ = match name {
         "key" => acts.send(Act::Key(value)),
@@ -230,6 +233,9 @@ fn act(shared: tauri::State<Arc<Shared>>, name: &str, value: String) {
         "remove" => acts.send(Act::Remove(value)),
         "start" => acts.send(Act::Start),
         "compare" => acts.send(Act::Compare),
+        "listen" => return aside(app, shared.inner(), Shared::open_list),
+        "app" => return aside(app, shared.inner(), move |s, app| s.choose(app, &value)),
+        "back" => return aside(app, shared.inner(), Shared::close_list),
         "add" => {
             let (acts, owner) = (acts.clone(), shared.panel.hwnd().0 as isize);
             std::thread::spawn(move || {
@@ -266,11 +272,46 @@ struct Shared {
     answered: AtomicBool,
     /// How much the panel hides of what is behind it, as a step of SOLID.
     solid: AtomicUsize,
+    /// Where the person wants the panel, for each monitor.
+    sides: Mutex<HashMap<String, Side>>,
+    /// The app that Cue listens to, or nothing for everything.
+    only: Mutex<Option<App>>,
+    list: Mutex<List>,
+    /// Held from deciding what goes on the panel until it is there, or the list could cover an answer that came at the same moment.
+    /// Never taken on the window's own thread, which the others may need meanwhile.
+    drawing: Mutex<()>,
+    begun: Instant,
+    /// What the page was last told about that.
+    told: Mutex<Option<(Side, Option<i32>)>>,
     /// Shortcuts that Windows refused, as KEYS writes them. Mostly because another app has them.
     taken: Mutex<Vec<&'static str>>,
 }
 
 const SOLID: [f32; 4] = [0.0, 0.33, 0.67, 1.0];
+
+/// For everything about the list of apps: not on the window's own thread, because asking Windows about every sound output can take a moment.
+fn aside(app: AppHandle, shared: &Arc<Shared>, what: impl FnOnce(&Shared, &AppHandle) + Send + 'static) {
+    let shared = shared.clone();
+    std::thread::spawn(move || what(&shared, &app));
+}
+
+/// The list of apps. It lies over whatever is showing, which goes on underneath and is kept here until the list closes.
+#[derive(Default)]
+struct List {
+    touched: Option<Instant>, // open since then, or clicked last
+    looked: Option<Instant>,
+    rows: Vec<Row>,
+    under: Value,
+}
+
+/// How long it stays open during a call if nobody clicks.
+const LIST: Duration = Duration::from_secs(25);
+
+/// What `shift` has saved.
+fn sides() -> HashMap<String, Side> {
+    let saved: HashMap<String, String> = std::fs::read(data().join("places")).ok().and_then(|x| serde_json::from_slice(&x).ok()).unwrap_or_default();
+    saved.into_iter().filter_map(|(m, s)| Some((m, Side::named(&s)?))).collect()
+}
 
 struct Call {
     since: Instant,
@@ -281,19 +322,24 @@ struct Call {
 impl Shared {
     fn status(&self) -> Value {
         let call = self.call.lock().unwrap();
-        serde_json::json!({
+        let mut status = serde_json::json!({
             "mode": call.as_ref().map_or("setup", |c| if c.paused { "paused" } else { "listening" }),
             "minutes": call.as_ref().map_or(0, |c| c.since.elapsed().as_secs() / 60),
             "files": call.as_ref().map_or(0, |c| c.files),
             "off": call.as_ref().is_some_and(|c| c.paused) && self.panel.hidden(),
             "deaf": call.as_ref().and_then(|_| self.hearing.deaf()).map(|app| serde_json::json!({ "app": app })),
             "solid": self.solid(),
+            "app": self.only.lock().unwrap().as_ref().map(|a| a.name.clone()),
             "copy": call.is_some() && self.answered.load(Relaxed),
             "hidden": self.panel.hidden(),
             "moved": self.panel.moved(),
             "taken": *self.taken.lock().unwrap(),
             "screens": window::screen_count(),
-        })
+        });
+        if !apps::supported() {
+            status.as_object_mut().unwrap().remove("app");
+        }
+        status
     }
 
     fn may_take_keyboard(&self, menu: bool, start: bool) -> bool {
@@ -315,6 +361,165 @@ impl Shared {
         self.solid.store(next, Relaxed);
         let _ = std::fs::write(data().join("solid"), next.to_string());
         let _ = app.emit("solid", self.solid());
+    }
+
+    /// Puts a view on the panel. While the list of apps is open, only what matters more takes its place, and the rest waits under it.
+    /// True if it is a setup screen.
+    fn put(&self, app: &AppHandle, view: Value) -> bool {
+        let _one = self.drawing.lock().unwrap();
+        let state = view["state"].as_str().unwrap_or("rest").to_string();
+        if state == "answer" {
+            self.answered.store(true, Relaxed);
+        }
+        {
+            let mut list = self.list.lock().unwrap();
+            list.under = view.clone();
+            if list.touched.is_some() && matches!(state.as_str(), "files" | "rest" | "nosound" | "ask" | "on") {
+                return false;
+            }
+            list.touched = None;
+        }
+        self.draw(app, view)
+    }
+
+    fn draw(&self, app: &AppHandle, mut view: Value) -> bool {
+        let state = view["state"].as_str().unwrap_or("rest").to_string();
+        let list = state == "listen";
+        let typing = matches!(state.as_str(), "key" | "files") || list && self.call.lock().unwrap().is_none();
+        let again = view["again"] == true; // it was covered for a moment
+        if let Some(v) = view.as_object_mut() {
+            v.remove("again");
+        }
+        // Over slides or a video the panel keeps to a single line.
+        if !typing && !list && state != "rest" && self.panel.full_screen() {
+            view["one"] = true.into();
+        }
+        if state == "files" && apps::supported() {
+            view["app"] = self.only.lock().unwrap().as_ref().map(|a| a.name.clone()).into();
+        }
+        let taken = self.taken.lock().unwrap().clone();
+        if state == "files" && !taken.is_empty() {
+            view["taken"] = taken.into();
+        } else if let Some(keys) = view.get_mut("keys").and_then(Value::as_array_mut) {
+            keys.iter_mut().for_each(|k| k["taken"] = taken.iter().any(|t| k["keys"] == *t).into());
+        }
+        if cfg!(debug_assertions) {
+            // The names of the apps on this PC are nobody's business, also not in a test's log.
+            let text = if list { r#"{"state":"listen"}"#.into() } else { view.to_string() };
+            eprintln!("{:7.2}  {text}", self.begun.elapsed().as_secs_f32());
+        }
+        if self.panel.typing(typing, list) {
+            self.tell_place(app); // before the view, so the page draws it in the right place at once
+        }
+        let _ = app.emit_to("panel", "view", &view);
+        self.panel.raise(state != "rest" && !again);
+        typing
+    }
+
+    fn draw_list(&self, app: &AppHandle, again: bool) {
+        let rows: Vec<Value> = self.list.lock().unwrap().rows.iter().map(Row::view).collect();
+        let chosen = self.only.lock().unwrap().as_ref().map(|a| a.id().to_string());
+        self.draw(app, serde_json::json!({ "state": "listen", "apps": rows, "chosen": chosen, "again": again }));
+    }
+
+    fn open_list(&self, app: &AppHandle) {
+        if !apps::supported() {
+            return;
+        }
+        let only = self.only.lock().unwrap().clone();
+        let rows = apps::update(vec![], apps::playing(&[]), only.as_ref());
+        let _one = self.drawing.lock().unwrap();
+        {
+            let mut list = self.list.lock().unwrap();
+            (list.touched, list.looked, list.rows) = (Some(Instant::now()), Some(Instant::now()), rows);
+        }
+        self.draw_list(app, false);
+    }
+
+    /// What was under it comes back. Nothing to do if something else has already taken its place.
+    fn close_list(&self, app: &AppHandle) {
+        let _one = self.drawing.lock().unwrap();
+        let mut under = {
+            let mut list = self.list.lock().unwrap();
+            if list.touched.take().is_none() {
+                return;
+            }
+            list.under.clone()
+        };
+        under["again"] = true.into();
+        self.draw(app, under);
+    }
+
+    /// An app from the list, or everything if `id` is empty. It counts even if an answer has just taken the list's place.
+    fn choose(&self, app: &AppHandle, id: &str) {
+        let row = self.list.lock().unwrap().rows.iter().find(|r| r.id == id).map(Row::app);
+        if row.is_none() && !id.is_empty() {
+            return;
+        }
+        let file = data().join("app");
+        let _ = row.as_ref().map_or_else(|| std::fs::remove_file(&file), |a| std::fs::write(&file, a.save()));
+        let changed = {
+            let mut only = self.only.lock().unwrap();
+            let before = only.as_ref().map(|a| a.id().to_string());
+            let changed = before.as_deref() != row.as_ref().map(|a| a.id());
+            *only = row;
+            changed
+        };
+        self.close_list(app);
+        if changed {
+            self.begin_again();
+        }
+    }
+
+    /// Called a few times a second. Looks for new apps once a second while the list is open, and closes it if it is forgotten in a call.
+    fn keep_list(&self, app: &AppHandle) {
+        let (old, touched) = {
+            let mut list = self.list.lock().unwrap();
+            let (Some(touched), Some(looked)) = (list.touched, list.looked) else { return };
+            if looked.elapsed() < Duration::from_secs(1) {
+                return;
+            }
+            list.looked = Some(Instant::now());
+            (list.rows.clone(), touched)
+        };
+        if touched.elapsed() > LIST && self.call.lock().unwrap().is_some() {
+            return self.close_list(app);
+        }
+        let only = self.only.lock().unwrap().clone();
+        let new = apps::update(old.clone(), apps::playing(&old), only.as_ref());
+        if new != old {
+            let _one = self.drawing.lock().unwrap();
+            let mut list = self.list.lock().unwrap();
+            if list.touched != Some(touched) {
+                return; // closed, or opened anew, meanwhile
+            }
+            list.rows = new;
+            drop(list);
+            self.draw_list(app, true);
+        }
+    }
+
+    /// One step to the left or the right, remembered for this monitor. Only in a call and while the panel is there to see it.
+    fn shift(&self, app: &AppHandle, to: impl Fn(Side) -> Side) {
+        let in_call = self.call.lock().unwrap().is_some();
+        let Some(monitor) = self.panel.monitor().filter(|_| in_call && !self.panel.hidden()) else { return };
+        {
+            let mut sides = self.sides.lock().unwrap();
+            let side = sides.entry(monitor).or_default();
+            *side = to(*side);
+            let text: serde_json::Map<String, Value> = sides.iter().map(|(m, s)| (m.clone(), s.name().into())).collect();
+            let _ = std::fs::write(data().join("places"), Value::from(text).to_string());
+        }
+        self.tell_place(app);
+    }
+
+    /// Tells the page where to draw the panel, if that has changed. The window follows once the page has.
+    fn tell_place(&self, app: &AppHandle) {
+        let wish = self.panel.monitor().and_then(|m| self.sides.lock().unwrap().get(&m).copied()).unwrap_or_default();
+        let place = self.panel.room(wish);
+        if self.told.lock().unwrap().replace(place) != Some(place) {
+            let _ = app.emit_to("panel", "place", serde_json::json!({ "side": place.0.name(), "room": place.1 }));
+        }
     }
 
     /// False if there was nothing to change.
@@ -381,6 +586,7 @@ impl Shared {
 
     /// Back to a setup screen, also from the middle of a call.
     fn setup(&self, act: Act) {
+        self.list.lock().unwrap().touched = None;
         let mut call = self.call.lock().unwrap();
         if call.take().is_some() {
             self.gate.set(sound::Now::Off);
@@ -408,7 +614,7 @@ fn menu(app: AppHandle, shared: tauri::State<Arc<Shared>>, what: &str) {
     if !matches!(what, "files" | "model") {
         shared.menu.close();
     }
-    if matches!(what, "files" | "model" | "keys" | "screen" | "more" | "back") && shared.panel.hidden() {
+    if matches!(what, "files" | "model" | "keys" | "screen" | "more" | "back" | "listen") && shared.panel.hidden() {
         shared.panel.toggle();
     }
     match what {
@@ -423,7 +629,8 @@ fn menu(app: AppHandle, shared: tauri::State<Arc<Shared>>, what: &str) {
         "files" | "model" => {
             shared.setup(if what == "files" { Act::Files } else { Act::ChangeKey });
             if shared.may_take_keyboard(true, false) {
-                shared.panel.typing(true);
+                shared.panel.typing(true, false);
+                shared.tell_place(&app);
                 shared.panel.take_keyboard();
             }
             shared.menu.close();
@@ -432,11 +639,14 @@ fn menu(app: AppHandle, shared: tauri::State<Arc<Shared>>, what: &str) {
         // The same as the shortcuts, which another app may have.
         "more" => drop(shared.events.send(Event::More)),
         "back" => drop(shared.events.send(Event::Back)),
+        "listen" => aside(app, shared.inner(), Shared::open_list),
         "copy" => drop(shared.soon.send(Soon::Copy(Instant::now(), to_clipboard))),
         "screen" => drop(std::fs::write(data().join("screen"), shared.panel.next_screen())),
         "quit" => app.exit(0),
         "test-open" if cfg!(debug_assertions) => shared.open_menu(&app, 1000, 1000), // as a click on the icon would
         "test-more" if cfg!(debug_assertions) => drop(shared.events.send(Event::More)),
+        "test-left" | "test-right" if cfg!(debug_assertions) => shared.shift(&app, |s| s.next(what == "test-right")),
+        "test-below" if cfg!(debug_assertions) => shared.shift(&app, |_| Side::Below), // for a screen that has room beside the bar
         "test-up" | "test-down" if cfg!(debug_assertions) => shared.turn(&app, what == "test-up"),
         "test-back" if cfg!(debug_assertions) => drop(shared.events.send(Event::Back)),
         "test-woke" if cfg!(debug_assertions) => window::pretend_woke(&shared.panel),
@@ -560,6 +770,13 @@ fn panel(only: Option<apps::App>, runtime: tokio::runtime::Runtime) -> Result<()
                 call: Mutex::new(None),
                 menu_closed: Mutex::new(None),
                 answered: AtomicBool::new(false),
+                // Given for a test, or picked before.
+                only: Mutex::new(only.or_else(|| App::saved(&std::fs::read_to_string(data().join("app")).ok()?).filter(|_| apps::supported()))),
+                list: Mutex::default(),
+                drawing: Mutex::default(),
+                begun: Instant::now(),
+                sides: Mutex::new(sides()),
+                told: Mutex::default(),
                 solid: AtomicUsize::new(std::fs::read_to_string(data().join("solid")).ok().and_then(|x| x.trim().parse().ok()).unwrap_or(2)),
                 taken: Mutex::default(),
             });
@@ -584,18 +801,19 @@ fn panel(only: Option<apps::App>, runtime: tokio::runtime::Runtime) -> Result<()
                 })
                 .build(app)?;
 
-            for ((_, name), code) in KEYS.into_iter().zip([Code::Escape, Code::Enter, Code::Backspace, Code::KeyG, Code::ArrowDown, Code::ArrowUp]) {
+            for ((_, name), code) in KEYS.into_iter().zip([Code::Escape, Code::Enter, Code::Backspace, Code::KeyG, Code::ArrowDown, Code::ArrowUp, Code::ArrowLeft, Code::ArrowRight]) {
                 let s = shared.clone();
                 let taken = app.global_shortcut().on_shortcut(Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), code), move |app, _, e| {
                     if e.state() == ShortcutState::Pressed {
-                        let _ = match code {
-                            Code::KeyG if s.panel.hidden() => Ok(()), // nothing would say so
-                            Code::KeyG => Ok(drop(s.soon.send(Soon::Copy(Instant::now(), to_clipboard)))),
-                            Code::ArrowDown | Code::ArrowUp => Ok(s.turn(app, code == Code::ArrowUp)),
-                            Code::Enter => s.events.send(Event::More),
-                            Code::Backspace => s.events.send(Event::Back),
-                            _ => Ok(s.off_or_on()),
-                        };
+                        match code {
+                            Code::KeyG if s.panel.hidden() => {} // nothing would say so
+                            Code::KeyG => drop(s.soon.send(Soon::Copy(Instant::now(), to_clipboard))),
+                            Code::ArrowDown | Code::ArrowUp => s.turn(app, code == Code::ArrowUp),
+                            Code::ArrowLeft | Code::ArrowRight => s.shift(app, |s| s.next(code == Code::ArrowRight)),
+                            Code::Enter => drop(s.events.send(Event::More)),
+                            Code::Backspace => drop(s.events.send(Event::Back)),
+                            _ => s.off_or_on(),
+                        }
                     }
                 });
                 if let Err(e) = taken {
@@ -620,6 +838,8 @@ fn panel(only: Option<apps::App>, runtime: tokio::runtime::Runtime) -> Result<()
                         s.begin_again();
                     }
                     window::watch(&s.panel, &s.menu);
+                    s.keep_list(page.app_handle());
+                    s.tell_place(page.app_handle()); // the screen or its scaling can change at any time
                     std::thread::sleep(Duration::from_millis(200));
                 }
             });
@@ -648,34 +868,10 @@ fn panel(only: Option<apps::App>, runtime: tokio::runtime::Runtime) -> Result<()
             let out = app.handle().clone();
             std::thread::spawn(move || {
                 let _ = page_is_up.recv(); // a view sent before that would be lost
-                let start = Instant::now();
+                let start = shared.begun;
                 let (s, opened) = (shared.clone(), Arc::new(AtomicBool::new(false)));
-                let show = move |mut view: Value| {
-                    let state = view["state"].as_str().unwrap_or("rest").to_string();
-                    let typing = matches!(state.as_str(), "key" | "files");
-                    let again = view["again"] == true; // it was covered for a moment
-                    if let Some(v) = view.as_object_mut() {
-                        v.remove("again");
-                    }
-                    if state == "answer" {
-                        s.answered.store(true, Relaxed);
-                    }
-                    // Over slides or a video the panel keeps to a single line.
-                    if !typing && state != "rest" && s.panel.full_screen() {
-                        view["one"] = true.into();
-                    }
-                    let taken = s.taken.lock().unwrap().clone();
-                    if state == "files" && !taken.is_empty() {
-                        view["taken"] = taken.into();
-                    } else if let Some(keys) = view.get_mut("keys").and_then(Value::as_array_mut) {
-                        keys.iter_mut().for_each(|k| k["taken"] = taken.iter().any(|t| k["keys"] == *t).into());
-                    }
-                    if cfg!(debug_assertions) {
-                        eprintln!("{:7.2}  {view}", start.elapsed().as_secs_f32());
-                    }
-                    s.panel.typing(typing);
-                    let _ = out.emit_to("panel", "view", &view);
-                    s.panel.raise(state != "rest" && !again);
+                let show = move |view: Value| {
+                    let typing = s.put(&out, view);
                     // With the first screen only. If the person has gone somewhere else meanwhile, the keyboard stays there.
                     if !opened.swap(true, Relaxed) && typing && s.may_take_keyboard(false, true) {
                         s.panel.take_keyboard_since(opening);
@@ -706,10 +902,12 @@ fn panel(only: Option<apps::App>, runtime: tokio::runtime::Runtime) -> Result<()
                     shared.panel.give_back();
                     let connections = handle.spawn(model.clone().stay_open());
                     if !std::mem::replace(&mut recording, true) {
-                        let (hear, only, s, gain) = (tx.clone(), only.clone(), shared.clone(), test_switch("CUE_GAIN").unwrap_or(1.0));
+                        let (hear, s, gain) = (tx.clone(), shared.clone(), test_switch("CUE_GAIN").unwrap_or(1.0));
                         std::thread::spawn(move || {
                             let send = |stretch, x: Vec<f32>| hear.send(Event::Sound(stretch, x.into_iter().map(|x| x * gain).collect())).is_ok();
-                            sound::listen(only, &s.gate, &s.hearing, send);
+                            // A test never hears the whole PC, where a real call may be going on. It gets an app that is never open instead.
+                            let nobody = test_switch("CUE_ASIDE").and_then(|_| App::saved(r#"{"id":"nowhere","name":"Everything"}"#));
+                            sound::listen(|| s.only.lock().unwrap().clone().or_else(|| nobody.clone()), &s.gate, &s.hearing, send);
                         });
                     }
                     if let Some(thread) = loading.take() {

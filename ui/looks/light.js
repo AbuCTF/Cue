@@ -19,6 +19,14 @@ const words = (text = "", plain) => {
   const list = text.split(/\s+/).filter(Boolean), big = plain ? [] : figures(list);
   return list.flatMap((w, i) => (i ? [big[i] && big[i - 1] ? "\u00a0" : " ", node("span", big[i] ? "w n" : "w", w)] : [node("span", big[i] ? "w n" : "w", w)]));
 };
+/** No line ends with a full stop, whoever wrote it. "a.m.", "Inc." and "..." keep theirs. */
+const SHORT = /^(\p{L}{1,2}\.)+\p{L}\.$|^(Inc|Ltd|Corp|Co|Jr|Sr|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec|approx|etc|incl|excl|est|avg|max|min|vs)\.$/u;
+const unstop = (line) => {
+  let end = line;
+  while (end?.lastChild) end = end.lastChild;
+  const text = end?.data?.trimEnd() ?? "";
+  if (/[^.]\.$/.test(text) && !SHORT.test(text.split(/[\s(]+/).at(-1))) end.data = text.slice(0, -1);
+};
 /** A file name or a source. A long one is in two pieces, so that the middle can give way and not the end. */
 const ends = (tag, name, text = "", most = 40) => {
   if ([...text].length <= most) return node(tag, name, text);
@@ -47,6 +55,8 @@ const group = (label, ...inside) => Object.assign(node("div", "", ...inside), { 
 /** One line: what to say, and after it what is only looked at. */
 const bar = (...parts) => node("div", "bar", ...parts.filter(Boolean));
 const say = (text, plain) => node("p", "big", ...words(text, plain));
+/** The second answer. A whole sentence is set smaller, so that the first one stays the one that is read first. */
+const second = ({ line, source }) => { const p = say(line, !source); if (line.length > 60) p.classList.add("whole"); return p; };
 const side = (text) => (text ? node("span", "side", text) : null);
 const src = (text) => (text ? ends("span", "src", text) : null);
 
@@ -68,7 +78,7 @@ const sum = (files) => {
 const full = {
   rest: () => [],
   ask: (v) => [node("p", "q", ...words(v.question, true))],
-  answer: (v) => [bar(say(v.line), !v.also || v.also.source !== v.source ? src(v.source) : null), v.also && bar(say(v.also.line, !v.also.source), src(v.also.source)), v.detail && node("p", "detail", v.detail)],
+  answer: (v) => [bar(say(v.line), !v.also || v.also.source !== v.source ? src(v.source) : null), v.also && bar(second(v.also), src(v.also.source)), v.detail && node("p", "detail", v.detail)],
   more: (v) => [node("ol", "", ...v.points.map((p, i) => node("li", "", say(p.text), v.points[i + 1] && node("span", "next", ...words(v.points[i + 1].text, true)),
     node("span", "of", p.source ? ends("span", "src", p.source) : null, node("span", "", `${i + 1} of ${v.points.length}`)))))],
   figure: (v) => [bar(node("p", "big", node("span", "n fig", v.figure), " ", v.line), src(v.source))],
@@ -89,7 +99,7 @@ const full = {
     return [
       node("div", "head", node("h2", "", "Listen to"), button("back", null, "", "Back")),
       node("ul", "apps", line("", "Everything", "All sound on this PC"), ...v.apps.map((a) => line(a.id, a.name, { playing: "Playing now", quiet: "Quiet", closed: "Not open" }[a.state]))),
-      node("p", "hint", "Apps show up here once they play a sound.\nIn a browser, Cue hears every tab."),
+      node("p", "hint", "Apps show up here once they play a sound\nIn a browser, Cue hears every tab."),
     ];
   },
   key: (v) => {
@@ -119,12 +129,13 @@ const full = {
     ];
   },
   keys: (v) => [node("h2", "", "Shortcuts"), node("ul", "", ...v.keys.map((k) => node("li", "", node("span", "", k.does), k.taken ? node("span", "flag", "Taken, use Cue’s menu") : node("kbd", "", k.keys))))],
-  lost: (v) => [node("div", "was", node("span", "lab", "You were on"), say(v.line), ...(v.also ? [node("span", ""), say(v.also.line, !v.also.source)] : v.next ? [node("span", "lab", "Next"), node("span", "next", ...words(v.next, true))] : []))],
+  lost: (v) => [node("div", "was", node("span", "lab", "You were on"), say(v.line), ...(v.also ? [node("span", ""), second(v.also)] : v.next ? [node("span", "lab", "Next"), node("span", "next", ...words(v.next, true))] : []))],
 };
 
 export function draw(view) {
   const one = view.one && !["rest", "key", "files", "listen", "keys"].includes(view.state);
   const layer = node("section", view.state + (one ? " one" : ""), ...full[view.state](view));
+  layer.querySelectorAll("p, label, .side, .next, .flag").forEach(unstop);
   if (one) layer.querySelectorAll(".side, .src, .of, .detail, .next, .lab, .flag").forEach((x) => x.remove()); // over full screen only the words
   return layer;
 }
@@ -168,7 +179,7 @@ export function box(panel, layer, view) {
   const size = (w, h) => {
     // Its edges sit on whole pixels of the screen, also at 125 and 150%, or the thin line around it gets soft on one side.
     const dot = devicePixelRatio, left = Math.floor(((innerWidth - w) / 2) * dot) / dot;
-    [w, h] = [innerWidth - 2 * left, Math.ceil(h * dot) / dot];
+    [w, h] = [["left", "right"].includes(panel.dataset.side) ? Math.ceil(w * dot) / dot : innerWidth - 2 * left, Math.ceil(h * dot) / dot];
     panel.style.setProperty("--w", `${w}px`);
     panel.style.setProperty("--h", `${h}px`);
     return [Math.ceil(w) + 2 * SIDE, Math.ceil(h) + BELOW];
@@ -176,11 +187,12 @@ export function box(panel, layer, view) {
   if (view.state === "rest") return size(44, 3);
   layer.classList.remove("wrap");
   layer.style.width = "";
-  if (layer.scrollWidth > WIDE * parseFloat(getComputedStyle(layer).fontSize)) {
+  const room = parseFloat(panel.style.getPropertyValue("--room")) || Infinity; // the free width beside a sharing bar
+  if (layer.scrollWidth > Math.min(room, WIDE * parseFloat(getComputedStyle(layer).fontSize))) {
     layer.classList.add("wrap");
     // Only as wide as its longest line, or there would be empty room at the end.
-    const lines = [...layer.querySelectorAll(".big, .q, .next")], room = document.createRange();
-    const spare = Math.min(...lines.map((x) => (room.selectNodeContents(x), x.clientWidth - Math.max(...[...room.getClientRects()].map((c) => c.right - x.getBoundingClientRect().left)))));
+    const lines = [...layer.querySelectorAll(".big, .q, .next")], text = document.createRange();
+    const spare = Math.min(...lines.map((x) => (text.selectNodeContents(x), x.clientWidth - Math.max(...[...text.getClientRects()].map((c) => c.right - x.getBoundingClientRect().left)))));
     if (spare > 1 && spare < Infinity) layer.style.width = `${Math.ceil(layer.offsetWidth - spare) + 1}px`;
   }
   layer.querySelectorAll(".ends > :first-child").forEach(fit);

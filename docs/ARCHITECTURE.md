@@ -22,7 +22,8 @@ call:    sound.rs -> speech.rs -> live.rs -> model.rs (prompts/answer.txt) -> fa
 | `src/model.rs` | DeepInfra, over HTTPS only. Model `deepseek-ai/DeepSeek-V4.1-Flash-1214`, thinking off |
 | `src/sound.rs` | Records what the PC plays, or only one app (`--app`), as 16 kHz mono. Follows a change of speaker. Stops recording while paused |
 | `src/speech.rs` | Live transcription on this PC: Nemotron through sherpa-onnx's C interface |
-| `src/window.rs` | The panel and menu windows: hidden from capture, place, size, screens, full screen, the file picker |
+| `src/apps.rs` | The app that Cue listens to: finding it again after a restart, noticing that it has closed, and the list of apps that play sound |
+| `src/window.rs` | The panel and menu windows: hidden from capture, place (middle, beside the sharing bar or below it), size, screens, full screen, the file picker |
 | `src/key.rs` | Saves the key encrypted by Windows, for this person on this PC |
 | `ui/panel.js` | Draws one view at a time and tells the app how big the panel is |
 | `ui/looks/light.js`, `light.css` | The light look. It can be swapped on its own. The size of everything on the panel during a call follows from `--size` |

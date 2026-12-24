@@ -2,6 +2,10 @@
 
 **Meeting HUD.** Someone in the call asks a question, and a short answer from your own documents appears right under your camera.
 
+![A thin white line at the top of a window: "Runway is 21 months at current burn", and next to it the source, "deck"](docs/panel.png)
+
+Asked: “If you didn’t raise another penny, when would the lights go off?” The panel is the real app. The window behind it is drawn, and Larkfield is an invented company.
+
 - **It listens by itself.** The other side asks, and the answer is there about a second later. You press nothing.
 - **It answers only from your files.** PDF, Word, PowerPoint, Excel, CSV, text and Markdown, always with the source. If something isn't in there, it says so.
 - **Numbers are copied, not written.** The model only points at a number. The app puts in what the document says.
@@ -15,7 +19,8 @@ Early version, Windows only, in English.
 
 1. Download the zip from [Releases](../../releases), unpack it and open `Cue.exe`. It isn't signed, so Windows may warn you.
 2. Paste a [DeepInfra](https://deepinfra.com) key. It is stored encrypted, on your PC.
-3. Add a file or two and press Start listening.
+3. Add a file or two. "Listen to" is everything the PC plays, or one app, such as the one with the call.
+4. Press Start listening.
 
 | Keys | |
 | --- | --- |
@@ -23,6 +28,7 @@ Early version, Windows only, in English.
 | Ctrl Alt Backspace | Where was I |
 | Ctrl Alt G | Copy the answer. It stays out of the clipboard history |
 | Ctrl Alt Down, Up | Fainter, stronger |
+| Ctrl Alt Left, Right | Move it beside the sharing bar of the call, and back |
 | Ctrl Alt Esc | Turn Cue off, or on again |
 
 Tell the others when their words are transcribed. In many places you have to.

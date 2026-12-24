@@ -1,0 +1,314 @@
+[
+  {
+    "id": "founded",
+    "says": "Larkfield was founded in 2021 in Leeds by Mara Oduya and Tom Hesse.",
+    "quote": "Warehouse planning software, founded 2021 in Leeds by Mara Oduya and Tom Hesse",
+    "file": "deck.md",
+    "place": "",
+    "asked": "when and where was it started, who founded the company, where is it based, when did it begin"
+  },
+  {
+    "id": "headcount",
+    "says": "Larkfield has 47 people, 26 of them in engineering.",
+    "quote": "47 people, 26 in engineering",
+    "file": "deck.md",
+    "place": "",
+    "asked": "how many staff, how big is the team, how many engineers, headcount"
+  },
+  {
+    "id": "customers",
+    "says": "Larkfield has 138 paying customers in 9 countries.",
+    "quote": "138 paying customers in 9 countries",
+    "file": "deck.md",
+    "place": "",
+    "asked": "how many customers, how many paying accounts, how many countries do you sell in, customer count"
+  },
+  {
+    "id": "arr_sep_2025",
+    "says": "Annual recurring revenue was $2.6 million in Sep 2025.",
+    "quote": "| Annual recurring revenue | $2.6 million | $4.2 million |",
+    "file": "deck.md",
+    "place": "",
+    "asked": null
+  },
+  {
+    "id": "arr_sep_2026",
+    "says": "Annual recurring revenue was $4.2 million in Sep 2026.",
+    "quote": "| Annual recurring revenue | $2.6 million | $4.2 million |",
+    "file": "deck.md",
+    "place": "",
+    "asked": "what is recurring revenue now, current ARR, revenue this September"
+  },
+  {
+    "id": "gross_margin_sep_2025",
+    "says": "Gross margin was 64% in Sep 2025.",
+    "quote": "| Gross margin | 64% | 71% |",
+    "file": "deck.md",
+    "place": "",
+    "asked": null
+  },
+  {
+    "id": "gross_margin_sep_2026",
+    "says": "Gross margin was 71% in Sep 2026.",
+    "quote": "| Gross margin | 64% | 71% |",
+    "file": "deck.md",
+    "place": "",
+    "asked": "what is the margin now, current gross margin, margin this September"
+  },
+  {
+    "id": "nrr",
+    "says": "Net revenue retention is 118%.",
+    "quote": "Net revenue retention is 118%.",
+    "file": "deck.md",
+    "place": "",
+    "asked": "how much do existing customers grow, net revenue retention, expansion from current accounts"
+  },
+  {
+    "id": "logo_churn",
+    "says": "Logo churn over the last twelve months was 6.5%.",
+    "quote": "Logo churn over the last twelve months was 6.5%.",
+    "file": "deck.md",
+    "place": "",
+    "asked": "how many customers leave, churn rate, customer loss over the past year"
+  },
+  {
+    "id": "largest_customer",
+    "says": "The largest customer is 11% of recurring revenue.",
+    "quote": "The largest customer is 11% of recurring revenue.",
+    "file": "deck.md",
+    "place": "",
+    "asked": "how big is your biggest customer, top customer share, concentration in one account"
+  },
+  {
+    "id": "top_five_customers",
+    "says": "The top five customers together are 34% of recurring revenue.",
+    "quote": "The top five together are 34%.",
+    "file": "deck.md",
+    "place": "",
+    "asked": "how much do the five biggest customers make up, top five share, concentration among largest accounts"
+  },
+  {
+    "id": "raised_to_date",
+    "says": "Larkfield has raised $9.5 million to date.",
+    "quote": "Raised to date: $9.5 million, most recently a $7 million Series A in March 2025 led by Fenwick Ventures",
+    "file": "deck.md",
+    "place": "",
+    "asked": "how much money have you raised in total, total funding, how much capital raised so far"
+  },
+  {
+    "id": "series_a",
+    "says": "The most recent round was a $7 million Series A in March 2025 led by Fenwick Ventures.",
+    "quote": "Raised to date: $9.5 million, most recently a $7 million Series A in March 2025 led by Fenwick Ventures",
+    "file": "deck.md",
+    "place": "",
+    "asked": "who led your last round, how big was the Series A, when was the last raise, which investor led it"
+  },
+  {
+    "id": "cash_on_hand",
+    "says": "Cash on hand is $3.9 million.",
+    "quote": "Cash on hand: $3.9 million",
+    "file": "deck.md",
+    "place": "",
+    "asked": "how much cash do you have, cash in the bank, current cash balance"
+  },
+  {
+    "id": "net_burn",
+    "says": "Net burn is $185,000 per month on average.",
+    "quote": "Net burn: $185,000 per month on average",
+    "file": "deck.md",
+    "place": "",
+    "asked": "what you spend each month, how much do you lose monthly, monthly burn"
+  },
+  {
+    "id": "runway",
+    "says": "Runway is 21 months at current burn.",
+    "quote": "Runway: 21 months at current burn",
+    "file": "deck.md",
+    "place": "",
+    "asked": "how long until the money runs out, how many months of cash left, runway"
+  },
+  {
+    "id": "cac",
+    "says": "Customer acquisition cost is $14,300 on average.",
+    "quote": "Customer acquisition cost: $14,300 on average, paid back in 13 months",
+    "file": "deck.md",
+    "place": "",
+    "asked": "what does it cost to win a customer, cost per new customer, acquisition cost"
+  },
+  {
+    "id": "cac_payback",
+    "says": "Customer acquisition cost is paid back in 13 months.",
+    "quote": "Customer acquisition cost: $14,300 on average, paid back in 13 months",
+    "file": "deck.md",
+    "place": "",
+    "asked": "how long to earn back the cost of a customer, payback period, when does acquisition spend pay off"
+  },
+  {
+    "id": "business_plan_price",
+    "says": "The business plan costs $1,900 per warehouse per month, billed annually.",
+    "quote": "Business plan: $1,900 per warehouse per month, billed annually.",
+    "file": "deck.md",
+    "place": "",
+    "asked": "what do you charge per warehouse, list price, monthly price for the business plan, how is it billed"
+  },
+  {
+    "id": "volume_discounts",
+    "says": "Volume discounts start at 15% for ten or more warehouses and reach 25% above thirty.",
+    "quote": "Volume discounts start at 15% for ten or more warehouses and reach 25% above thirty.",
+    "file": "deck.md",
+    "place": "",
+    "asked": "what discounts do big customers get, volume pricing, discount for many warehouses"
+  },
+  {
+    "id": "pilot",
+    "says": "A pilot covers one warehouse for eight weeks at a flat fee of $5,000, credited against the first year.",
+    "quote": "A pilot covers one warehouse for eight weeks at a flat fee of $5,000, credited against the first year.",
+    "file": "deck.md",
+    "place": "",
+    "asked": "what does a trial cost, how long is the pilot, pilot price, is the pilot fee credited"
+  },
+  {
+    "id": "soc2_audit",
+    "says": "The SOC 2 Type II audit was completed in June 2026.",
+    "quote": "SOC 2 Type II audit completed June 2026.",
+    "file": "security-and-support.md",
+    "place": "",
+    "asked": null
+  },
+  {
+    "id": "iso27001_status",
+    "says": "ISO 27001 certification is in progress and expected in the second quarter of 2027.",
+    "quote": "ISO 27001 is in progress, expected second quarter of 2027.",
+    "file": "security-and-support.md",
+    "place": "",
+    "asked": null
+  },
+  {
+    "id": "pentest_frequency",
+    "says": "An outside firm tests for penetration every six months.",
+    "quote": "An outside firm tests every six months.",
+    "file": "security-and-support.md",
+    "place": "",
+    "asked": "how often do you pen test, who does the penetration testing, how frequently is security testing done, do you use an outside firm for pen tests"
+  },
+  {
+    "id": "pentest_latest",
+    "says": "The latest penetration test, in October 2026, found no critical issues.",
+    "quote": "The latest, in October 2026, found no critical issues.",
+    "file": "security-and-support.md",
+    "place": "",
+    "asked": "what did the last pen test find, when was the most recent penetration test, were any critical issues found in testing, how did the latest security test go"
+  },
+  {
+    "id": "encryption_at_rest",
+    "says": "Data at rest is encrypted with AES-256.",
+    "quote": "AES-256 at rest, TLS 1.3 in transit.",
+    "file": "security-and-support.md",
+    "place": "",
+    "asked": "how is stored data encrypted, what encryption do you use at rest, what cipher protects data on disk"
+  },
+  {
+    "id": "encryption_in_transit",
+    "says": "Data in transit is encrypted with TLS 1.3.",
+    "quote": "AES-256 at rest, TLS 1.3 in transit.",
+    "file": "security-and-support.md",
+    "place": "",
+    "asked": "what encryption is used in transit, how is data protected while moving, which TLS version do you use"
+  },
+  {
+    "id": "data_regions",
+    "says": "Customer data is stored in Frankfurt or Dublin, and the customer picks the region.",
+    "quote": "Frankfurt or Dublin. The customer picks the region.",
+    "file": "security-and-support.md",
+    "place": "",
+    "asked": "where is my data stored, which data centers do you use, can I choose where my data lives, what regions are available"
+  },
+  {
+    "id": "backup_frequency",
+    "says": "Backups run every hour.",
+    "quote": "Every hour, kept 35 days.",
+    "file": "security-and-support.md",
+    "place": "",
+    "asked": "how often do you back up, how frequently are backups taken, when do backups run"
+  },
+  {
+    "id": "backup_retention",
+    "says": "Backups are kept for 35 days.",
+    "quote": "Every hour, kept 35 days.",
+    "file": "security-and-support.md",
+    "place": "",
+    "asked": "how long do you keep backups, what is the backup retention period, how far back can you restore"
+  },
+  {
+    "id": "restore_time",
+    "says": "A full restore takes under four hours.",
+    "quote": "A full restore takes under four hours.",
+    "file": "security-and-support.md",
+    "place": "",
+    "asked": "how long does a restore take, how fast can you recover everything, what is the full restore time"
+  },
+  {
+    "id": "data_export_window",
+    "says": "Customer data can be exported for 60 days after the contract ends and is then deleted.",
+    "quote": "Customer data can be exported for 60 days after the contract ends and is then deleted.",
+    "file": "security-and-support.md",
+    "place": "",
+    "asked": "what happens to my data when I leave, how long can I get my data after cancelling, when do you delete data after the contract ends, can I export my data after termination"
+  },
+  {
+    "id": "sso_plans",
+    "says": "SAML and Okta single sign-on are included in the Business and Enterprise plans.",
+    "quote": "SAML and Okta single sign-on are included in the Business and Enterprise plans.",
+    "file": "security-and-support.md",
+    "place": "",
+    "asked": "which plans include single sign-on, do you support Okta, is SAML available, is SSO part of my plan"
+  },
+  {
+    "id": "uptime_commitment",
+    "says": "The standard contract commits to 99.9% uptime per month.",
+    "quote": "The standard contract commits to 99.9% a month.",
+    "file": "security-and-support.md",
+    "place": "",
+    "asked": "what uptime do you guarantee, what is the SLA, how much uptime is promised in the contract, what availability is committed"
+  },
+  {
+    "id": "uptime_measured",
+    "says": "Measured uptime over the last twelve months was 99.97%.",
+    "quote": "Measured uptime over the last twelve months was 99.97%.",
+    "file": "security-and-support.md",
+    "place": "",
+    "asked": "what uptime did you actually have, how reliable have you been this past year, what was your real availability over the last year"
+  },
+  {
+    "id": "service_credit",
+    "says": "Below the uptime commitment, customers get a 10% service credit for each full hour of downtime, capped at 50% of the monthly fee.",
+    "quote": "Below the commitment, customers get a 10% service credit for each full hour of downtime, capped at 50% of the monthly fee.",
+    "file": "security-and-support.md",
+    "place": "",
+    "asked": "what do I get if you miss the SLA, how are service credits calculated, how much credit for downtime, is there a cap on credits"
+  },
+  {
+    "id": "last_major_outage",
+    "says": "The last major outage was on 14 May 2026, lasted 48 minutes, and was caused by an expired database certificate.",
+    "quote": "14 May 2026, 48 minutes, caused by an expired database certificate.",
+    "file": "security-and-support.md",
+    "place": "",
+    "asked": "when was the last big outage, what caused the last major incident, how long did the last outage last, when did you last go down"
+  },
+  {
+    "id": "severity_one_response",
+    "says": "Severity-one issues get a response within 30 minutes, day or night.",
+    "quote": "Severity-one issues get a response within 30 minutes, day or night.",
+    "file": "security-and-support.md",
+    "place": "",
+    "asked": "how fast do you respond to critical issues, what is the response time for severe problems, do you answer urgent tickets at night, how quickly do you reply to a severity one"
+  },
+  {
+    "id": "other_support_response",
+    "says": "All other support issues are answered within one business day.",
+    "quote": "Everything else is answered within one business day.",
+    "file": "security-and-support.md",
+    "place": "",
+    "asked": "how fast do you answer normal tickets, what is the response time for non-urgent issues, how long until support replies to regular requests"
+  }
+]

@@ -1,0 +1,6 @@
+# "What happens when the system goes down?" counted: four wordings, each alone and after the three questions that came before it in the
+# meeting of 24 December 2026 where Cue said "I'll check". Larkfield, invented. down.sh asks every line seven times over, and ask three times.
+zzqq | Sorry, can I jump in? What happens when the system goes down
+zzqq | What happens if your system goes down
+zzqq | So if the platform is down, what then
+zzqq | And how do you handle it when things go offline
