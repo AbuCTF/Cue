@@ -139,7 +139,7 @@ async fn ask(args: &[String]) -> Result<()> {
     let turns = Arc::new(tokio::sync::Semaphore::new(100));
     let work: Vec<_> = questions.lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split_once(" | ")).flat_map(|q| [q; 3]).map(|(want, said)| {
         let (model, system, want, said) = (model.clone(), system.clone(), want.to_string(), said.to_string());
-        let user = said.split_once(" >> ").map_or_else(|| live::question("", &said), |(before, said)| live::question(before, said));
+        let user = live::as_asked(&said);
         let turns = turns.clone();
         tokio::spawn(async move {
             let _turn = turns.acquire().await;
@@ -164,8 +164,7 @@ async fn ask(args: &[String]) -> Result<()> {
             facts::Reply::Answer { id, line, fact, also: Some(b), .. } => (format!("{id}+{}", b.id), format!("{line} + {}", b.line), fact),
             facts::Reply::Answer { id, line, fact, .. } => (id, line, fact),
         };
-        let fits = |x: &str| x == got || fact.contains(x) || x.strip_prefix('=').is_some_and(|x| line.contains(x)); // "=461k" has to be in the answer itself
-        if want.split('/').any(fits) { right += 1 } else { println!("{said}\n    wanted {want}, got {got}: {line}") }
+        if live::as_wanted(&want, &got, &line, &fact) { right += 1 } else { println!("{said}\n    wanted {want}, got {got}: {line}") }
     }
     println!("{right} of {all} right{}", if failed > 0 { format!(", {failed} FAILED") } else { String::new() });
     Ok(())

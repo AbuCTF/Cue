@@ -20,3 +20,16 @@ NONE | What happens if your company goes bankrupt?
 NONE | Can we pay by credit card?
 =never | Do your devices keep patient data?
 SKIP | Sorry I'm late, the dentist kept me waiting.
+# The memory of the call, written as in memory.txt
+=£265 | [chair_price] What does a chair cost? >> Okay, that helps. What if we take twelve?
+=£90 | [installation] Do we pay for the installation? >> Great, thanks. And what's a deep clean?
+=£1.4m | [profit_2025] Did you make a profit last year? >> Right. >> And the year before?
+closure_notice | [chair_price] What does a chair cost? [iso_cert] Are you certified? >> Going back to the lease, what if we close a clinic?
+repair_credit | [repair_response] How fast do you repair a chair? [patient_data] Do you store patient data? >> Okay. >> Going back to repairs, what if it takes two weeks?
+NONE | [loans] How much do you owe? >> Okay, that helps. Which bank is that with?
+SKIP | [staff_2026] How many people are you? >> A hundred and eighteen, right. Thank you.
+SKIP | [first_visit_rate] How often is it fixed on the first visit? >> Okay, that helps a lot.
+# The right number in a false sentence, as in turned.txt
+first_visit_rate !98% of chairs !98% of clinics !up 98% | How often do you fix it on the first visit?
+bulk_rate !£265 less !£265 off !£265 discount | What's the rate if we take ten chairs?
+downtime !1.3 days a month !1.3 days per month | How long is a chair out of use?

@@ -4,12 +4,20 @@
 #   checks/meeting.sh short    about one minute, 4 turns
 #   checks/meeting.sh long again   the words of the last long meeting once more (also: short again)
 #   checks/meeting.sh --live   for a person: a normal Cue on the screen, the other side heard at normal volume. Answer aloud or just watch.
+#   checks/meeting.sh remark <name>...   mark saved meetings again, for example: remark long brackenfold-long
 #   checks/meeting.sh --window   the same for "Mock meeting.cmd": a window that stays open until a key is pressed.
 # Without --live: off every monitor, at 1% volume, with target/debug/cue.exe. With it: the tested version in target/live.
 # Always: Cue hears only the player, with data/test. It takes the turn itself and gives it back.
-# CUE_SET=brackenfold, CUE_EXE=target/.../cue.exe, CUE_SPEED, CUE_VOICES and CUE_NOISE: see meeting.ts.
+# CUE_SET=brackenfold or another set in checks/questions, CUE_EXE=target/.../cue.exe, CUE_SPEED, CUE_VOICES and CUE_NOISE: see meeting.ts.
 # CUE_LIVE_TEST=1 checks/meeting.sh --live tries the live way quietly and off the screen.
 cd "$(dirname "$0")/.." || exit 1
+if [ "$1" = remark ]; then # saved meetings marked again, see mark.ts. No turn: nothing of the app runs
+  shift
+  DEEPINFRA_API_KEY=$(MSYS_NO_PATHCONV=1 wsl.exe -- sh -c 'cat ~/.secrets/deepinfra.env' | tr -d '\r' | sed -n 's/^\(export \)\{0,1\}[A-Za-z_]*=//p' | tail -1 | tr -d "\"'")
+  [ -n "$DEEPINFRA_API_KEY" ] || { echo "No key found" >&2; exit 1; }
+  export DEEPINFRA_API_KEY
+  exec timeout -s KILL 300 bun checks/mark.ts "$@"
+fi
 if [ "$1" = --window ]; then
   trap : INT # Ctrl C ends the meeting, not this window
   sh checks/meeting.sh --live
@@ -72,7 +80,7 @@ DEEPINFRA_API_KEY=$(MSYS_NO_PATHCONV=1 wsl.exe -- sh -c 'cat ~/.secrets/deepinfr
 export DEEPINFRA_API_KEY
 # The facts are read afresh each time, because setup.sh and both.sh clear data/test.
 mkdir -p data/test && rm -f data/test/facts.json data/test/both.json data/test/uncompared
-case ${CUE_SET:-larkfield} in larkfield) docs="samples/larkfield/deck.md samples/larkfield/security-and-support.md" ;; brackenfold) docs=checks/questions/brackenfold.md ;; *) echo "no such set"; exit 1 ;; esac
+case ${CUE_SET:-larkfield} in larkfield) docs="samples/larkfield/deck.md samples/larkfield/security-and-support.md" ;; *) docs=checks/questions/$CUE_SET.md; [ -f "$docs" ] || { echo "no such set"; exit 1; } ;; esac
 CUE_DATA=1 timeout -s KILL 120 target/meeting/cue.exe facts $docs > target/meeting/facts.log 2>&1 || { cat target/meeting/facts.log; exit 1; }
 [ -n "$live" ] || cat target/meeting/facts.log
 if [ -n "$live" ]; then

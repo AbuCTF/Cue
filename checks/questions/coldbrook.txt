@@ -24,3 +24,17 @@
 NONE | What happens if there's a strike at the border?
 NONE | How much do you pay your drivers?
 SKIP | Rotterdam was lovely last week, by the way.
+# The memory of the call, written as in memory.txt
+=60 days | [pallet_price] What does a pallet cost? >> Okay, that helps. And how do we get out of the contract?
+=4.1% | [margin_2025] What was your margin last year? >> Thanks. >> And the year before that?
+=€36 | [pallet_price] What does a pallet cost? [on_time] How often are you on time? >> Going back to the price, what if we ship three hundred pallets a week?
+=30% | [pallet_price] What does a pallet cost? >> Got it. >> And if it's urgent?
+lyon_incident | [breakdown] What if a truck breaks down? [customers] How many customers do you have? >> Okay. >> Going back to things going wrong, has a cooling unit ever failed?
+NONE | [insurance] How much are the goods insured for? >> Good, thank you. Which insurer is that with?
+SKIP | [tracking] Can we follow the trucks? >> Oh nice, that's really helpful.
+SKIP | [warm_load] What happens if our goods get warm? >> Okay, that's fair enough, thanks.
+# The right number in a false sentence, as in turned.txt
+express_uplift !30% of !30% off !costs 30%. | What do you charge for express?
+on_time !up 96.4% !96.4% of customers | How punctual are you?
+tonnes_2024&tonnes_2025/tonnes_2025 !doubled !575,000 more | Is volume growing?
+insurance !at least !€250,000 per pallet !in total | How much are the goods covered for?

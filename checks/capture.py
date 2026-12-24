@@ -1,4 +1,4 @@
-"""Does anything of Cue show up in a screen share? Saves no pictures, only counts pixels.
+"""Does anything of Cue show up in a screen share? Only counts pixels, and saves no pictures except with --photo.
 
 --when-idle   waits until nobody has touched the PC for 2 minutes (gives up after 45), then starts
 --now         starts at once, for a PC nobody is using
@@ -6,6 +6,11 @@ and what to check, one of these (without one: the panel with an answer):
 --menu        the menu of the icon, held open
 --notice      the line "Cue couldn't open", which takes 60 s to come and stays 10 s
 --all         all three in a row after one wait, about seven minutes
+--photo       no check, a picture: the panel over stripes at its four strengths, to target/pictures/over-0.png to over-3.png. One minute.
+              A picture isn't saved if any other window lies over the box, before or after it was taken.
+--trial       none of that: goes through all four off every monitor, without capturing anything. It says whether the script and the sizes
+              work, and nothing about what a share shows. No waiting, because nothing appears. Five minutes
+              Privacy is off for it, and only our own stripes and an invented answer are in it. Goes together with --all
 
 A flat backdrop goes behind the place, so anything Cue adds to a capture, a leak or a black box, shows as changed pixels.
 Each check runs twice: privacy on, then off (the control). How much counts is taken from the run itself: the backdrop alone is the noise,
@@ -21,6 +26,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 W, H, BACK = 760, 170, (200, 220, 235)
+TRIAL = -9000  # off every monitor
 ASIDE = -700  # left of the overlay that another app keeps at the top centre
 AT, PORT = (1000, 1000), 9377  # where "test-open" in main.rs puts the click, and the debugging port that asks for it
 u, k32 = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
@@ -98,8 +104,9 @@ def box(mode):
     s, screen = scaling(), u.GetSystemMetrics(0)
     if mode == "menu":  # window.rs puts the menu above AT, centred on it, then moves it aside
         width = math.ceil(268 * s)
-        top = max(0, AT[1] - math.ceil(520 * s))  # the menu is about 390 high before scaling
-        return (max(0, AT[0] - width // 2 + ASIDE - 20), top, width + 40, AT[1] - top)
+        top = max(0, AT[1] - math.ceil(620 * s))  # the menu is 447 high before scaling, and 481 with the row for the app
+        left = AT[0] - width // 2 + ASIDE - 20
+        return (left if ASIDE == TRIAL else max(0, left), top, width + 40, AT[1] - top)
     if mode == "notice":  # exactly the notice: 480x40 at the top, centred, moved aside
         width = math.ceil(480 * s)
         return ((screen - width) // 2 + ASIDE, 0, width, math.ceil(40 * s))
@@ -112,7 +119,7 @@ def target(mode, windows):
     for line in windows:
         size, _, place, *cut, _, affinity = line.split()  # "WxH at X,Y cut to WxH affinity N", mostly without the cut
         (fw, fh), (x, y), (ww, wh) = [map(int, v.replace(",", "x").split("x")) for v in (size, place, cut[-1] if cut else size)]
-        if (mode == "answer" and ww >= math.ceil(540 * s) and math.ceil(60 * s) <= wh <= H  # not the resting line, the one-line views or the setup screen
+        if (mode == "answer" and ww >= math.ceil(200 * s) and math.ceil(44 * s) <= wh <= H  # an answer is 47 high. The resting line, notes such as "Paused" and the question are 40 at most
                 or mode == "menu" and ww == math.ceil(268 * s)
                 or mode == "notice" and (ww, wh) == (math.ceil(480 * s), math.ceil(40 * s))):
             out.append((x, y, fw, fh, ww * wh, int(affinity)))
@@ -132,7 +139,7 @@ def where(rgb):
     return int(off.sum()), [int(xs[0]), int(ys[0]), int(xs[-1]) + 1, int(ys[-1]) + 1] if len(xs) else None
 
 
-def backdrop(x, y, bw, bh, seconds):
+def backdrop(x, y, bw, bh, seconds, stripes=False):
     """A flat, click-through window that never takes the focus. A corner pixel outside the measured box keeps changing, so captures keep sending frames."""
     import tkinter as tk
     r = tk.Tk()
@@ -140,6 +147,14 @@ def backdrop(x, y, bw, bh, seconds):
     r.overrideredirect(True)
     r.geometry(f"{bw + 40}x{bh + 40}+{x - 20}+{y}")
     r.configure(bg="#%02x%02x%02x" % BACK)
+    if stripes:  # the hardest things to read text over: black next to white, a strong colour, and other text
+        c = tk.Canvas(r, width=bw + 40, height=bh + 40, highlightthickness=0, bg="#ffffff")
+        c.place(x=0, y=0)
+        for i in range(0, bw + 40, 160):
+            c.create_rectangle(i, 0, i + 40, bh + 40, fill="#000000", width=0)
+            c.create_rectangle(i + 80, 0, i + 120, bh + 40, fill="#1f5fbf", width=0)
+        for i in range(0, bh + 40, 18):
+            c.create_text(4, i, anchor="nw", text="Invented words to read over, nothing real. " * 6, fill="#777777", font=("Segoe UI", 10))
     dot = tk.Frame(r, width=8, height=8, bg="#ffffff")
     dot.place(x=bw + 26, y=bh + 26)
     r.update_idletasks()
@@ -152,7 +167,7 @@ def backdrop(x, y, bw, bh, seconds):
         r.after(30, tick, n + 1)
     tick()
     r.after(seconds * 1000, r.destroy)
-    print("up", flush=True)
+    print("up", h, flush=True)
     r.mainloop()
 
 
@@ -195,7 +210,7 @@ def player(wait=0):
     pidfile, never = HERE.parent / "target" / "player.txt", HERE.parent / "target" / "never"
     pidfile.unlink(missing_ok=True)
     never.unlink(missing_ok=True)
-    p = subprocess.Popen(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(HERE / "play.ps1"), str(HERE.parent / "target" / "quiet.wav"), str(pidfile)] + ([str(never), str(wait)] if wait else []))
+    p = subprocess.Popen(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(HERE / "play.ps1"), str(HERE.parent / "target" / "quiet.wav"), str(pidfile)] + ([str(never), str(wait)] if wait else ["-stay", "120"]))  # or Cue would say that the call's app has closed
     limit = time.perf_counter() + 30
     while not pidfile.exists() or not pidfile.read_text().strip():
         if time.perf_counter() > limit or p.poll() is not None:
@@ -336,6 +351,96 @@ def stage(mode, watch, disturbed):
             shutil.rmtree(d, ignore_errors=True)
 
 
+def strangers(back, pid, rect):
+    """Windows that lie over our backdrop in this part of the screen and aren't Cue's, by size only. Nothing if the backdrop itself is gone."""
+    out, reached, (x, y, bw, bh) = [], [], rect
+
+    @ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    def each(h, _):  # from the top down
+        if h == back:
+            reached.append(h)
+            return False
+        p, r, cloaked = w.DWORD(), w.RECT(), w.DWORD()
+        u.GetWindowThreadProcessId(w.HWND(h), ctypes.byref(p))
+        u.GetWindowRect(w.HWND(h), ctypes.byref(r))
+        ctypes.WinDLL("dwmapi").DwmGetWindowAttribute(w.HWND(h), 14, ctypes.byref(cloaked), 4)
+        if p.value != pid and u.IsWindowVisible(w.HWND(h)) and not cloaked.value and r.left < x + bw and r.right > x and r.top < y + bh and r.bottom > y and r.right > r.left and r.bottom > r.top:
+            out.append(f"{r.right - r.left}x{r.bottom - r.top} at {r.left},{r.top}")
+        return True
+    u.EnumWindows(each, 0)
+    return out if reached else None
+
+
+def photo(watch, disturbed):
+    """The panel over stripes, once for each strength. None if someone came back, or what was saved."""
+    from PIL import ImageGrab
+    x, y, bw, bh = box("answer")
+    pictures, solid = HERE.parent / "target" / "pictures", HERE.parent / "data" / "samples" / "solid"
+    pictures.mkdir(exist_ok=True)
+    before, saved, why = solid.read_bytes() if solid.exists() else None, [], "no answer in time"
+    for old in pictures.glob("over-?.png"):
+        old.unlink()
+    if disturbed():
+        return None
+    solid.unlink(missing_ok=True)  # so the steps begin at the usual strength
+    procs = [subprocess.Popen([sys.executable, "-u", __file__, "--backdrop", *map(str, (x, y, bw, bh, 90, 1))], stdout=subprocess.PIPE, text=True)]
+    try:
+        back = int(procs[0].stdout.readline().split()[1])
+        pl, listen_to = player()
+        procs.append(pl)
+        app = cue(listen_to, "photo", {"CUE_ASIDE": str(ASIDE), "CUE_SHOWN": "1", "CUE_GAIN": "100", "CUE_START": "1", "CUE_QUIT": "85", "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": f"--remote-debugging-port={PORT} --remote-debugging-address=127.0.0.1"})
+        procs.append(app)
+        steps, said = subprocess.Popen([shutil.which("bun"), str(HERE / "photo.ts"), str(PORT)], stdout=subprocess.PIPE, text=True, cwd=HERE), []
+        procs.append(steps)
+        threading.Thread(target=lambda: [said.append(json.loads(line)) for line in steps.stdout], daemon=True).start()
+        limit = time.perf_counter() + 85
+        while time.perf_counter() < limit and app.poll() is None:
+            if watch and idle() < 2:
+                return None
+            if not said:
+                time.sleep(0.05)
+                continue
+            o = said.pop(0)
+            if "ready" not in o:
+                why = o.get("failed")
+                break
+            if not target("answer", cue_windows(app.pid)):
+                why = "the answer wasn't up"
+                break
+            over = strangers(back, app.pid, (x, y, bw, bh))
+            picture = ImageGrab.grab((x, y, x + bw, y + bh)) if over == [] else None  # only the box, which our own stripes fill
+            over = strangers(back, app.pid, (x, y, bw, bh)) if picture else over  # a notification may have come just then
+            if over != []:
+                why = "the backdrop was gone" if over is None else "another window lay over it: " + ", ".join(over)
+                print(f"    picture {o['ready']} not saved, {why}", flush=True)
+                continue
+            picture.save(pictures / f"over-{o['ready']}.png")
+            saved.append(o["ready"])
+    finally:
+        for p in reversed(procs):
+            kill(p)
+        solid.unlink(missing_ok=True) if before is None else solid.write_bytes(before)
+    return f"{len(saved)} of 4 saved" + (f", {why}" if why and len(saved) < 4 else "")
+
+
+def trial():
+    """Everything but the captures, off every monitor."""
+    global ASIDE
+    ASIDE, bad = TRIAL, 0
+    for mode in ("answer", "menu", "notice"):
+        z = run(mode, {}, True, False)
+        why = fault(mode, z, True)
+        bad += bool(why)
+        print(f"TRIAL {mode}: {why or 'works'}. In front in {z['front']} checks. Windows: {' | '.join(z['windows'])}", flush=True)
+    said = photo(False, lambda: False)
+    bad += said != "4 of 4 saved"
+    print(f"TRIAL photo: {said}. The pictures are empty, because nothing is there", flush=True)
+    for old in (HERE.parent / "target" / "pictures").glob("over-?.png"):
+        old.unlink()
+    print("TRIAL:", f"{bad} FAILED" if bad else "all four work. This says nothing about what a share shows", flush=True)
+    return bad
+
+
 def during(z, r):
     """The frames captured while the thing checked was on screen."""
     s = z["seen"]
@@ -409,10 +514,13 @@ if __name__ == "__main__":
     if "--route" in sys.argv:
         route(sys.argv[-3], float(sys.argv[-2]), sys.argv[-1])
     elif "--backdrop" in sys.argv:
-        backdrop(*map(int, sys.argv[-5:]))
+        backdrop(*map(int, sys.argv[sys.argv.index("--backdrop") + 1:]))
+    elif "--trial" in sys.argv:
+        sys.exit(trial())
     elif "--now" in sys.argv or "--when-idle" in sys.argv:
         watch, give_up = "--when-idle" in sys.argv, time.time() + 45 * 60
-        modes = ["answer", "menu", "notice"] if "--all" in sys.argv else ["menu"] if "--menu" in sys.argv else ["notice"] if "--notice" in sys.argv else ["answer"]
+        modes = ["answer", "menu", "notice"] if "--all" in sys.argv else ["menu"] if "--menu" in sys.argv else ["notice"] if "--notice" in sys.argv else [] if "--photo" in sys.argv else ["answer"]
+        modes += ["photo"] if "--photo" in sys.argv else []
         quiet = None  # since when nobody has touched the PC, once the wait is over
         disturbed = lambda: watch and idle() < time.time() - quiet
         while modes:
@@ -424,12 +532,15 @@ if __name__ == "__main__":
                 quiet = time.time()
             print("started", modes[0], time.strftime("%H:%M:%S"), flush=True)
             try:
-                result = stage(modes[0], watch, disturbed)
+                result = (photo if modes[0] == "photo" else lambda *a: stage(modes[0], *a))(watch, disturbed)
             except Exception as e:  # one check that breaks must not lose the others
                 print(f"RESULT {modes[0]}: NOT RUN, {type(e).__name__}: {e}", flush=True)
                 modes.pop(0)
                 continue
-            if result:
+            if result and modes[0] == "photo":
+                print("PHOTO:", result, flush=True)
+                modes.pop(0)
+            elif result:
                 report(modes.pop(0), *result)
             else:
                 print("someone came back, waiting again", flush=True)

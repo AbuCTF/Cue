@@ -72,10 +72,21 @@ pub enum Event {
 
 struct Draft {
     id: u64,
+    turn: u32,
     said: String,
     reply: Option<Result<String, String>>,
     shown: bool,
     forced: bool,
+}
+
+/// Stands for the fact when there was none.
+const UNKNOWN: &str = "not in the facts";
+
+/// A question that got a reply, with the ids of its facts, so "And the year before?" still makes sense after a remark.
+struct Asked {
+    turn: u32,
+    said: String,
+    facts: String,
 }
 
 struct Answer {
@@ -116,6 +127,8 @@ pub struct Live<F: FnMut(Value), E: Ears = Speech> {
     speech: E,
     text: String,
     before: String,
+    asked: Vec<Asked>, // the last few questions that got a reply on the panel. Only here, and gone with `forget`
+    later: String,      // what they said after the last of them, such as "Right, okay."
     turn: u32, // counts what they said, one up after each end
     quiet: f32,
     still: f32,
@@ -137,7 +150,7 @@ impl<F: FnMut(Value), E: Ears> Live<F, E> {
             answer_prompt: format!("{ANSWER}{}", sheet.text).into(),
             longer_prompt: format!("{LONGER}{}", sheet.text).into(),
             sheet, model, runtime, tx, show, speech, gate: gate.0, stretch: gate.1, hearing, deaf: None,
-            text: String::new(), before: String::new(), turn: 0, quiet: 0.0, still: 0.0, tries: 0,
+            text: String::new(), before: String::new(), asked: vec![], later: String::new(), turn: 0, quiet: 0.0, still: 0.0, tries: 0,
             next_id: u64::from(gate.1) << 32, // a late reply from an earlier call never fits a question of this one
             draft: None, waiting: None, answer: None, wants_more: false,
             screen: Screen::Rest, since: Instant::now(), view: json!({ "state": "rest" }), copied: None,
@@ -208,6 +221,8 @@ impl<F: FnMut(Value), E: Ears> Live<F, E> {
     fn forget(&mut self) {
         self.text.clear();
         self.before.clear();
+        self.asked.clear();
+        self.later.clear();
         (self.quiet, self.still) = (0.0, 0.0);
         (self.draft, self.waiting) = (None, None);
         self.speech.reset();
@@ -247,7 +262,7 @@ impl<F: FnMut(Value), E: Ears> Live<F, E> {
                     d.reply = Some(reply);
                     self.present();
                 } else if let Some(d) = self.waiting.take_if(|d| d.id == id) {
-                    self.show_reply(id, &d.said, reply);
+                    self.show_reply(id, d.turn, &d.said, reply);
                 }
             }
             Event::Longer { id, reply } => {
@@ -293,12 +308,20 @@ impl<F: FnMut(Value), E: Ears> Live<F, E> {
             let asked = self.draft.as_ref().is_some_and(|d| d.said == self.text);
             if over && asked || self.quiet >= 8.0 || long && done {
                 self.waiting = self.draft.take().filter(|d| !d.shown).or(self.waiting.take());
-                self.before = tail(&self.text, 300);
-                self.turn += 1;
-                self.text.clear();
-                self.speech.reset();
+                self.end();
             }
         }
+    }
+
+    /// They have finished. What got no reply, at least not yet, stays as a remark.
+    fn end(&mut self) {
+        self.before = tail(&self.text, 300);
+        if self.asked.last().is_none_or(|a| a.turn != self.turn) {
+            self.later = tail(format!("{} {}", self.later, self.text).trim(), 300);
+        }
+        self.turn += 1;
+        self.text.clear();
+        self.speech.reset();
     }
 
     fn ask(&mut self, said: String, forced: bool) {
@@ -312,11 +335,11 @@ impl<F: FnMut(Value), E: Ears> Live<F, E> {
         if crate::test_switch("CUE_HEARD").is_some() {
             eprintln!("         heard: {said} (before: {})", self.before);
         }
-        let mut user = question(if self.before == said { "" } else { &self.before }, &said);
+        let mut user = question(&earlier(&self.asked, if self.later.ends_with(&said) { "" } else { &self.later }), &said);
         if forced {
             user += "\n(The person you help asked for an answer to this, so don't reply with SKIP.)";
         }
-        self.draft = Some(Draft { id, said, reply: None, shown: false, forced });
+        self.draft = Some(Draft { id, turn: self.turn, said, reply: None, shown: false, forced });
         let (model, tx, system, gate, stretch) = (self.model.clone(), self.tx.clone(), self.answer_prompt.clone(), self.gate.clone(), self.stretch);
         self.runtime.spawn(async move {
             tokio::time::sleep(delay).await;
@@ -334,12 +357,12 @@ impl<F: FnMut(Value), E: Ears> Live<F, E> {
         let paused = self.quiet >= quiet || self.still >= still;
         let Some(d) = self.draft.as_mut().filter(|d| !d.shown && d.reply.is_some() && (d.forced || paused && d.said == self.text)) else { return };
         d.shown = true;
-        let (id, said, reply) = (d.id, d.said.clone(), d.reply.clone().unwrap());
+        let (id, turn, said, reply) = (d.id, d.turn, d.said.clone(), d.reply.clone().unwrap());
         self.waiting = None; // this one is newer
-        self.show_reply(id, &said, reply);
+        self.show_reply(id, turn, &said, reply);
     }
 
-    fn show_reply(&mut self, id: u64, said: &str, reply: Result<String, String>) {
+    fn show_reply(&mut self, id: u64, turn: u32, said: &str, reply: Result<String, String>) {
         let reply = match reply {
             Ok(r) => self.sheet.read(&r),
             Err(e) if e == NO_CONNECTION => {
@@ -351,21 +374,28 @@ impl<F: FnMut(Value), E: Ears> Live<F, E> {
         match reply {
             Reply::Skip if self.screen == Screen::Ask => self.rest(),
             Reply::Skip => {}
-            Reply::None { line } => self.put(Screen::Other, json!({ "state": "unknown", "line": line })),
+            Reply::None { line } => {
+                self.remember(turn, said, UNKNOWN);
+                self.put(Screen::Other, json!({ "state": "unknown", "line": line }));
+            }
             Reply::Answer { id: fact, line, source, mut also, .. } => {
                 self.wants_more = false;
+                self.remember(turn, said, &format!("{fact}{}", also.as_ref().map_or(String::new(), |a| format!(", {}", a.id))));
                 let mut seen: Vec<String> = fact.split('&').map(str::to_string).chain(also.iter().map(|a| a.id.clone())).collect();
                 // The same line for a new question: the next fact on the subject comes with it.
-                if let Some(a) = self.answer.as_ref().filter(|a| a.line == line && a.turn != self.turn) {
+                if let Some(a) = self.answer.as_ref().filter(|a| a.line == line && a.turn != turn) {
                     seen.extend(a.seen.iter().cloned());
                     also = also.or_else(|| next(&a.points, &seen));
                     seen.extend(also.iter().map(|a| a.id.clone()));
                 }
-                let answer = Answer { id, line, source, also, points: vec![], at: 0, turn: self.turn, seen };
+                let answer = Answer { id, line, source, also, points: vec![], at: 0, turn, seen };
                 self.put(Screen::Answer, with_also(json!({ "state": "answer", "line": answer.line, "source": answer.source }), &answer.also));
                 self.answer = Some(answer);
                 let (model, tx, system, gate, stretch) = (self.model.clone(), self.tx.clone(), self.longer_prompt.clone(), self.gate.clone(), self.stretch);
-                let user = if self.before.is_empty() || self.before == said { format!("They asked: {said}") } else { format!("Said before: {}\nThey asked: {said}", self.before) };
+                let user = match self.asked.iter().rev().find(|a| a.turn != turn && a.said != said) {
+                    Some(a) => format!("Asked before: {}\nThey asked: {said}", a.said),
+                    None => format!("They asked: {said}"),
+                };
                 self.runtime.spawn(async move {
                     if gate.stretch() != stretch {
                         return;
@@ -374,6 +404,17 @@ impl<F: FnMut(Value), E: Ears> Live<F, E> {
                     let _ = tx.send(Event::Longer { id, reply });
                 });
             }
+        }
+    }
+
+    /// A question that goes on ("... and how long does it last?") takes the place of its first half.
+    fn remember(&mut self, turn: u32, said: &str, facts: &str) {
+        const MOST: usize = 3;
+        self.later = self.later.rsplit_once(said).map(|(_, after)| after.trim().to_string()).unwrap_or_default(); // a late reply: something may have been said meanwhile
+        self.asked.retain(|a| a.turn != turn);
+        self.asked.push(Asked { turn, said: tail(said, 160), facts: facts.into() });
+        if self.asked.len() > MOST {
+            self.asked.remove(0);
         }
     }
 
@@ -432,7 +473,8 @@ impl<F: FnMut(Value), E: Ears> Live<F, E> {
                 let view = with_also(json!({ "state": "lost", "line": a.line, "next": null, "source": a.source }), &a.also);
                 return self.put(Screen::Other, view);
             }
-            _ => (a.line.clone(), a.points.get(1)),
+            // Not a figure that the line already has, as after "from $2.6 million to $4.2 million".
+            _ => (a.line.clone(), a.points.iter().skip(1).find(|p| !a.seen.contains(&p.id))),
         };
         let view = json!({ "state": "lost", "line": line, "next": next.map(|p| &p.text), "source": a.source });
         self.put(Screen::Other, view);
@@ -463,6 +505,44 @@ fn says(screen: Screen, ago: Duration, say: &str) -> Option<Screen> {
 /// What the model is told.
 pub fn question(before: &str, said: &str) -> String {
     if before.is_empty() { format!("They said: {said}") } else { format!("Already answered: {before}\nThey said: {said}") }
+}
+
+/// The last questions with their facts, and what they have said since. Empty at the start of a call.
+fn earlier(asked: &[Asked], since: &str) -> String {
+    let list: Vec<String> = asked.iter().map(|a| format!("\"{}\" ({})", a.said, a.facts)).collect();
+    match (list.is_empty(), since.is_empty()) {
+        (true, true) => String::new(),
+        (true, false) => format!("nothing yet. Before this they only said: {since}"),
+        (false, _) => {
+            let since = if since.is_empty() { String::new() } else { format!(" Since then they only said: {since}") };
+            format!("{}.{since} (Only to work out what they mean by words such as \"it\" or \"the year before\". A question about one of these answers is a question too: NONE if its fact doesn't say.)", list.join(" "))
+        }
+    }
+}
+
+/// The message for a line of a question set: "[arr] What's your revenue? >> Okay. >> And the year before?" is a question that got an answer
+/// from this fact, a remark, and what they say now. "[-]" had no answer in the files.
+pub fn as_asked(line: &str) -> String {
+    let (before, said) = line.rsplit_once(" >> ").unwrap_or(("", line));
+    let (mut asked, mut later): (Vec<Asked>, Vec<&str>) = (vec![], vec![]);
+    for part in before.split(" >> ").filter(|p| !p.is_empty()) {
+        if !part.starts_with('[') {
+            later.push(part);
+        }
+        for (ids, q) in part.split('[').filter_map(|p| p.split_once(']')) {
+            asked.push(Asked { turn: 0, said: q.trim().into(), facts: if ids == "-" { UNKNOWN } else { ids }.into() });
+            later.clear();
+        }
+    }
+    question(&earlier(&asked, &later.join(" ")), said)
+}
+
+/// Whether a reply is the one that a question set wants. "cash/burn" is one of two facts, "=461k" has to be in the sentence,
+/// and what stands behind " !" may not be: "nrr !118% more" is the right fact, but the sentence would be false.
+pub fn as_wanted(want: &str, got: &str, line: &str, fact: &str) -> bool {
+    let mut parts = want.split(" !");
+    let wanted = parts.next().unwrap_or("").split('/').map(str::trim).any(|x| x == got || fact.contains(x) || x.strip_prefix('=').is_some_and(|x| line.contains(x)));
+    wanted && parts.all(|x| !line.contains(x.trim()))
 }
 
 /// How long it has to be quiet, or without a new word, before an answer may appear. After a question mark they have asked.
@@ -541,13 +621,13 @@ mod tests {
         let mut live = Live::new(sheet, Model::new("made-up".into()).unwrap(), ears, (gate.clone(), begun), Arc::default(), runtime.handle().clone(), mpsc::channel().0, |v| views.borrow_mut().push(v));
         let burn = || Ok("burn\nWe burn {burn.1} a month.".to_string());
         let points = || Ok("burn | {burn.1} a month\nrunway | {runway.1} months left\ncash | {cash.1} in cash".to_string());
-        live.show_reply(1, "What do you burn?", burn());
+        live.show_reply(1, 0, "What do you burn?", burn());
         live.take(Event::Longer { id: 1, reply: points() });
-        live.show_reply(2, "What do you burn? Roughly?", burn()); // they only went on talking
+        live.show_reply(2, 0, "What do you burn? Roughly?", burn()); // they only went on talking
         live.take(Event::Longer { id: 2, reply: points() });
         for id in 3..6 {
             live.turn += 1;
-            live.show_reply(id, "What do you burn?", burn());
+            live.show_reply(id, live.turn, "What do you burn?", burn());
             live.take(Event::Longer { id, reply: points() });
         }
         live.back();
@@ -557,6 +637,82 @@ mod tests {
         assert!(views.borrow().iter().all(|v| v["line"] == "We burn $185,000 a month."));
         // Copying takes both lines, each with its source.
         assert_eq!(plain(&views.borrow()[2]).unwrap(), "We burn $185,000 a month. (deck) 21 months left (deck)");
+    }
+
+    #[test]
+    fn a_question_set_can_forbid_a_sentence() {
+        let nrr = "Net revenue retention is 118%.";
+        // Without " !" a line is marked as it always was.
+        let before = |want: &str, got: &str, line: &str, fact: &str| want.split('/').any(|x| x == got || fact.contains(x) || x.strip_prefix('=').is_some_and(|x| line.contains(x)));
+        for want in ["nrr", "arr", "arr/nrr", "118%", "arr/118%", "=118%", "=3.9", "arr/=118%", "NONE", "SKIP", "arr+nrr", "arr&nrr/nrr", "30 minutes"] {
+            for (got, line, fact) in [("nrr", nrr, nrr), ("nrr", "It is 118%!", nrr), ("arr", "It's $3.9 million.", "Cash is $3.9 million."), ("NONE", "I'll check that.", ""), ("SKIP", "", ""), ("arr+nrr", "A. + B.", "A"), ("arr&nrr", "From 1 to 2.", "A B")] {
+                assert_eq!(as_wanted(want, got, line, fact), before(want, got, line, fact), "{want} {got}");
+            }
+        }
+        assert!(as_wanted("nrr", "nrr", "Existing customers spend 118% more.", nrr) && as_wanted("arr/118%", "nrr", nrr, nrr) && as_wanted("=118%", "x", nrr, ""));
+        assert!(!as_wanted("nrr !118% more !by 118%", "nrr", "Existing customers spend 118% more.", nrr) && as_wanted("nrr !118% more !by 118%", "nrr", nrr, nrr));
+        assert!(!as_wanted("arr !118% more", "nrr", "It is 118%.", ""));
+    }
+
+    #[test]
+    fn a_question_set_can_hold_a_conversation() {
+        assert_eq!(as_asked("What's your revenue?"), question("", "What's your revenue?"));
+        assert_eq!(as_asked("We run forty sites. >> What's your revenue?"), question(&earlier(&[], "We run forty sites."), "What's your revenue?"));
+        let asked = [("arr", "What's your revenue?"), (UNKNOWN, "Who sits on your board?")].map(|(facts, said)| Asked { turn: 0, said: said.into(), facts: facts.into() });
+        assert_eq!(as_asked("[arr] What's your revenue? [-] Who sits on your board? >> Right. >> Okay. >> And the year before?"), question(&earlier(&asked, "Right. Okay."), "And the year before?"));
+    }
+
+    #[test]
+    fn where_was_i_offers_nothing_that_is_in_the_line() {
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let gate = Arc::new(Gate::new());
+        let begun = gate.set(Now::On);
+        let fact = |id: &str, says: &str| crate::facts::Fact { id: id.into(), says: says.into(), quote: says.into(), file: "deck.md".into(), place: String::new(), asked: None };
+        let sheet = Sheet::new(vec![fact("arr_2025", "Recurring revenue was $2.6 million in 2025."), fact("arr_2026", "Recurring revenue was $4.2 million in 2026."), fact("nrr", "Retention is 118%.")]);
+        let views = std::cell::RefCell::new(vec![]);
+        let ears = Fake { heard: Arc::default(), pause_at: 0, gate: gate.clone(), views: Arc::default() };
+        let mut live = Live::new(sheet, Model::new("made-up".into()).unwrap(), ears, (gate.clone(), begun), Arc::default(), runtime.handle().clone(), mpsc::channel().0, |v| views.borrow_mut().push(v));
+        live.show_reply(1, 0, "How has revenue grown?", Ok("arr_2025&arr_2026\nRevenue went from {arr_2025.1} to {arr_2026.1}.".into()));
+        live.take(Event::Longer { id: 1, reply: Ok("arr_2025 | {arr_2025.1} in 2025\narr_2026 | {arr_2026.1} in 2026\nnrr | Retention is {nrr.1}".into()) });
+        live.back();
+        drop(live);
+        let last = views.borrow().last().unwrap().clone();
+        assert_eq!((last["state"].as_str().unwrap(), last["next"].as_str().unwrap()), ("lost", "Retention is 118%"), "{last}");
+    }
+
+    #[test]
+    fn a_remark_doesnt_wipe_what_they_asked() {
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let gate = Arc::new(Gate::new());
+        let begun = gate.set(Now::On);
+        let fact = |id: &str, says: &str| crate::facts::Fact { id: id.into(), says: says.into(), quote: says.into(), file: "deck.md".into(), place: String::new(), asked: None };
+        let ears = Fake { heard: Arc::default(), pause_at: 0, gate: gate.clone(), views: Arc::default() };
+        let mut live = Live::new(Sheet::new(vec![fact("arr", "Revenue is $4.2 million."), fact("burn", "Burn is $185,000.")]), Model::new("made-up".into()).unwrap(), ears, (gate.clone(), begun), Arc::default(), runtime.handle().clone(), mpsc::channel().0, |_| {});
+        let told = |l: &Live<_, Fake>| earlier(&l.asked, &l.later).split(" (Only").next().unwrap().to_string();
+        assert_eq!(told(&live), "");
+        live.text = "We run forty sites.".into();
+        live.end();
+        assert_eq!(told(&live), "nothing yet. Before this they only said: We run forty sites.");
+        live.text = "What's your revenue?".into();
+        live.show_reply(1, live.turn, "What's your revenue?", Ok("arr\nIt's {arr.1}.".into()));
+        live.end();
+        assert_eq!(told(&live), "\"What's your revenue?\" (arr).");
+        live.text = "Right, okay.".into();
+        live.end();
+        assert_eq!(told(&live), "\"What's your revenue?\" (arr). Since then they only said: Right, okay.");
+        // The reply comes when they are already saying something else.
+        live.text = "And what do you burn?".into();
+        live.end();
+        live.text = "Hm.".into();
+        live.end();
+        live.show_reply(2, live.turn - 2, "And what do you burn?", Ok("burn\nIt's {burn.1}.".into()));
+        assert_eq!(told(&live), "\"What's your revenue?\" (arr) \"And what do you burn?\" (burn). Since then they only said: Hm.");
+        live.show_reply(3, 7, "Who sits on your board?", Ok("NONE\nI'll check that.".into()));
+        live.show_reply(4, 8, "How long does it last?", Ok("arr\nIt's {arr.1}.".into()));
+        live.show_reply(5, 8, "How long does it last, and what do you burn?", Ok("burn\nIt's {burn.1}.".into())); // they went on
+        assert_eq!(told(&live), "\"And what do you burn?\" (burn) \"Who sits on your board?\" (not in the facts) \"How long does it last, and what do you burn?\" (burn).");
+        live.forget();
+        assert_eq!(told(&live), "");
     }
 
     /// Runs a call on what is in the queue, then leaves it. Returns how often something was heard, the views, and how many questions were made.

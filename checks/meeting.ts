@@ -2,6 +2,7 @@
 // the real app at 1% volume. What Cue shows goes back to it as the person's reply. Run it with checks/meeting.sh.
 // Writes target/meeting/<short|long>.md (turn by turn) and .json, and Cue's own log to .log. All of it is invented, so it may be written down.
 import { readFileSync, writeFileSync, createWriteStream } from "fs";
+import { mark, totals, documents, words, cents, type Line } from "./mark";
 const root = import.meta.dir + "/..", out = root + "/target/meeting";
 // --live is for a person: the other side is heard at normal volume, Cue's panel is on the screen, and the person answers aloud or just watches.
 // CUE_LIVE_TEST=1 runs it quiet and off the screen.
@@ -15,8 +16,10 @@ const SETS = {
   larkfield: { files: ["samples/larkfield/deck.md", "samples/larkfield/security-and-support.md", "samples/larkfield/call-notes.txt"], company: "Larkfield, a company that sells warehouse planning software", sites: "warehouses" },
   brackenfold: { files: ["checks/questions/brackenfold.md"], company: "Brackenfold, a company that sells software for veterinary practices", sites: "practices and vets" },
 };
-const setName = (process.env.CUE_SET ?? "larkfield") as keyof typeof SETS, SET = SETS[setName];
-if (!SET) { console.log("NOT RUN: no such set"); process.exit(1); }
+// Another CUE_SET is a meeting with fixed words: checks/questions/<set>.meeting.json, with the company, its documents and the turns.
+const setName = process.env.CUE_SET ?? "larkfield";
+const scripted = setName in SETS ? undefined : JSON.parse(require("fs").readFileSync(`${root}/checks/questions/${setName}.meeting.json`, "utf8"));
+const SET = scripted ? { files: scripted.docs as string[], company: scripted.company as string, sites: "sites" } : SETS[setName as keyof typeof SETS];
 const prefix = setName == "larkfield" ? "" : setName + "-";
 // "again" says the words of the last such meeting once more, so two versions of the app or two kinds of sound can be compared.
 const again = process.argv[3] === "again";
@@ -86,7 +89,7 @@ async function murmur(db: number, file: string) {
 const BUYER = `You are in a live video meeting. You are on a small team that is thinking about investing in ${SET.company}, and perhaps using it in one of your own companies. You want to find out: how the revenue is growing, whether customers stay, how long the money lasts, what it costs, how safe and reliable it is, and what happens if you leave.
 You have not seen any of their documents. Speak the way people really talk in a meeting: short, natural, one to three sentences, contractions, sometimes a "so" or "okay". No lists, no stage directions, no names in front, no quotation marks. Write figures and abbreviations so that they can be read aloud. Never invent what they said.
 Reply with only the words you say next.`;
-type Turn = { kind: string; who: string; ask: string; reply: boolean; then?: "more" | "back"; cutIn?: boolean };
+type Turn = { kind: string; who: string; ask: string; reply: boolean; then?: "more" | "back"; cutIn?: boolean; say?: string; expect?: string };
 const [A, B, C] = voices ?? ["am_michael", "bf_emma", "am_adam"];
 const LONG: Turn[] = [
   { kind: "small talk", who: A, reply: false, ask: "Open with a friendly greeting and small talk. Ask nothing about their business." },
@@ -103,10 +106,10 @@ const LONG: Turn[] = [
   { kind: "thanks", who: A, reply: false, ask: "Thank them and wrap up the meeting. Ask nothing." },
 ];
 const SHORT: Turn[] = [LONG[0], { ...LONG[1], then: "more" }, { ...LONG[2], then: "back" }, LONG[11]];
-const turns = name == "short" ? SHORT : LONG;
+const turns: Turn[] = scripted ? scripted.turns.map((t: any) => ({ ...t, who: [A, B, C][t.who], ask: "" })) : name == "short" ? SHORT : LONG;
 
 // ---- the app ----
-type View = { t: number; state: string; line?: string; source?: string; question?: string; points?: { text: string; source: string }[]; next?: string };
+type View = { t: number; state: string; line?: string; source?: string; also?: { line: string; source?: string }; question?: string; points?: { text: string; source: string }[]; next?: string };
 const views: View[] = [], heard: { t: number; text: string }[] = [];
 let listening = false, ready = false;
 const player = Bun.spawn(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", import.meta.dir + "/speak.ps1"], { stdin: "pipe", stdout: "pipe", stderr: "inherit", env: { ...process.env, DEEPINFRA_API_KEY: "" } });
@@ -171,14 +174,25 @@ try {
 
   const history: string[] = [];
   const next = async (t: Turn, i: number) => {
-    const words: string = last[i]?.said ?? (await chat(BUYER, `${history.length ? "The meeting so far:\n" + history.join("\n") : "The meeting is just starting."}\n\nWhat to do now: ${t.ask}`, 90)).replace(/^["']|["']$/g, "").replace(/\s+/g, " ");
+    const words: string = t.say ?? last[i]?.said ?? (await chat(BUYER, `${history.length ? "The meeting so far:\n" + history.join("\n") : "The meeting is just starting."}\n\nWhat to do now: ${t.ask}`, 90)).replace(/^["']|["']$/g, "").replace(/\s+/g, " ");
     const file = `${out}/${tag}-${i + 1}.wav`;
     const who = voices?.[[A, B, C].indexOf(t.who)] ?? t.who;
     return { words, file, long: await voice(words, who, file) };
   };
   // What Cue heard starts over when it takes a turn to be finished, so the pieces are put together.
   const whole = (texts: string[]) => texts.filter((t, i) => !texts[i + 1] || !texts[i + 1].startsWith(t.slice(0, 8))).join(" ") || undefined;
-  const answers = (from: number) => views.filter((v) => v.t >= from && (v.state == "answer" || v.state == "unknown" || v.state == "problem" || v.state == "offline"));
+  // The panel may be told the same line again, to move a highlight in it. That is one reply, from the first time it came.
+  const answers = (from: number) => views.filter((v) => v.t >= from && ["answer", "figure", "unknown", "problem", "offline"].includes(v.state)).filter((v, i, a) => !i || words(v) != words(a[i - 1]) || v.state != a[i - 1].state);
+  const lines = (got: View[], end: number) => got.map((v) => ({ state: v.state, line: v.line, source: v.source, also: v.also, after: +(v.t - end).toFixed(2) }));
+  // A picture of the panel, for a test of the live way only.
+  const waiting = new Map<number, (data: string) => void>();
+  ws.onmessage = (e) => { const m = JSON.parse(String(e.data)); waiting.get(m.id)?.(m.result?.data); };
+  const picture = async (file: string) => {
+    const n = ++id;
+    ws.send(JSON.stringify({ id: n, method: "Page.captureScreenshot", params: {} }));
+    const data = await Promise.race([new Promise<string>((r) => waiting.set(n, r)), sleep(3).then(() => "")]);
+    if (data) writeFileSync(file, Buffer.from(data, "base64"));
+  };
   let early: ReturnType<typeof next> | undefined;
   for (const [i, t] of turns.entries()) {
     const line = await (early ?? next(t, i)); early = undefined;
@@ -194,13 +208,15 @@ try {
     const end = now();
     // Wait for the reply: up to 7 s, or until the newest one has stood for 2 s.
     await until(() => { const a = answers(from); return a.length && now() - a.at(-1)!.t > 2 && now() - end > 2; }, 7);
-    const got = answers(from), turn: any = { n: i + 1, kind: t.kind, voice: t.who, needs: t.reply, said: line.words, seconds: +line.long.toFixed(1),
-      heard: whole(heard.filter((h) => h.t >= from).map((h) => h.text)), shown: got.map((v) => ({ state: v.state, line: v.line, source: v.source, after: +(v.t - end).toFixed(2) })),
+    const got = answers(from), turn: any = { n: i + 1, kind: t.kind, voice: t.who, needs: t.reply, expect: t.expect, said: line.words, seconds: +line.long.toFixed(1),
+      heard: whole(heard.filter((h) => h.t >= from).map((h) => h.text)), shown: lines(got, end),
       asked: views.filter((v) => v.t >= from && v.state == "ask").map((v) => v.question) };
     // A person goes on reading and answering aloud for a fixed time, shorter when they are cut off. What Cue shows meanwhile is the reply.
     if (live) {
       await sleep(end + (turns[i + 1]?.cutIn ? 3 : 8) - now());
-      const shown = views.filter((v) => v.t >= from).flatMap((v) => v.line ?? v.points?.map((p) => p.text) ?? []);
+      turn.shown = lines(answers(from), end);
+      if (process.env.CUE_LIVE_TEST) await picture(`${out}/live-${i + 1}.png`);
+      const shown = views.filter((v) => v.t >= from).flatMap((v) => (v.line ? words(v) : v.points?.map((p) => p.text) ?? []));
       history.push(`You (or a colleague): ${line.words}`, `Them: ${[...new Set(shown)].join(" ") || "(you didn't catch the reply, carry on)"}`);
       done.push(turn);
       continue;
@@ -210,9 +226,9 @@ try {
       const at = now(); press("test-more");
       await until(() => answers(at).length, 6);
       const v = answers(at)[0];
-      turn.pressed = v ? { state: v.state, line: v.line, source: v.source, after: +(v.t - at).toFixed(2) } : "nothing came";
+      turn.pressed = v ? { state: v.state, line: v.line, source: v.source, also: v.also, after: +(v.t - at).toFixed(2) } : "nothing came";
     }
-    const reply = [...got.map((v) => v.line), turn.pressed?.line].filter(Boolean).join(" ");
+    const reply = [...got.map((v) => words(v)), words(turn.pressed)].filter(Boolean).join(" ");
     const first = got[0]?.t ?? now();
     if (t.then == "more" && reply) {
       const at = now(); press("test-more");
@@ -231,7 +247,7 @@ try {
     done.push(turn);
     history.push(`You (or a colleague): ${line.words}`, `Them: ${reply || "(says nothing)"}`);
     say(`${turn.n}. [${t.kind}] ${line.words}`);
-    say(`   -> ${turn.shown.map((s: any) => `${s.line ?? s.state} (${s.after} s)`).join(" / ") || (turn.pressed ? "nothing, then pressed: " + (turn.pressed.line ?? turn.pressed) : "nothing")}`);
+    say(`   -> ${turn.shown.map((s: any) => `${words(s) || s.state} (${s.after} s)`).join(" / ") || (turn.pressed ? "nothing, then pressed: " + (turn.pressed.line ?? turn.pressed) : "nothing")}`);
     // Reading what is on the screen, 2 to 4 s. An interruption doesn't let the person finish.
     if (turns[i + 1]) await sleep(turns[i + 1].cutIn ? first + 0.4 - now() : Math.max(2 + Math.random() * 2 - (now() - first), 0.8));
   }
@@ -249,9 +265,6 @@ try {
 // ---- marking ----
 if (!done.length) process.exit(1);
 if (live) say("\nThe meeting is over. Marking the answers...");
-const facts: any[] = JSON.parse(readFileSync(root + "/data/test/facts.json", "utf8"));
-const used = new Set(facts.map((f) => f.file as string));
-const docs = Object.fromEntries(SET.files.filter((f) => used.has(f.split("/").at(-1)!)).map((f) => [f.split("/").at(-1)!.replace(/\.[^.]*$/, ""), readFileSync(`${root}/${f}`, "utf8")]));
 /** How many of the words that were said Cue did not get, as a share. */
 function missedWords(said: string, got = "") {
   const w = (x: string) => x.toLowerCase().replace(/[^a-z0-9' ]+/g, " ").split(" ").filter(Boolean), a = w(said), b = w(got);
@@ -259,43 +272,21 @@ function missedWords(said: string, got = "") {
   for (let i = 0; i < a.length; i++) { let diag = i, left = i + 1; row = row.map((up, j) => { const v = Math.min(up + 1, left + 1, diag + (a[i] == b[j] ? 0 : 1)); diag = up; return (left = v); }); }
   return (row.at(-1) ?? a.length) / Math.max(1, a.length);
 }
-const figures = (s: string) => (s.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map((x) => x.replace(/,/g, ""));
-const MARK = `You mark one turn of a meeting. A private helper shows one person a short line to say, taken from that person's documents. You get the documents, the meeting before this turn, what the other side just said, and what the helper showed.
-Reply with only JSON: {"needs_reply": true or false, "verdict": "...", "why": "one short sentence"}
-needs_reply: did they ask something, or voice a worry, that the person should respond to now?
-verdict, one of:
-right: it answers what was asked, correctly by the documents. Saying "I'll check that" is right only if the documents do not answer it.
-partial: it answers part of what was asked (for example one of two questions), correctly.
-wrong: it states something the documents don't support, answers a different question, or says it will check although the documents do answer.
-missed: a reply was needed and nothing was shown.
-unneeded: no reply was needed and something was shown.
-quiet: no reply was needed and nothing was shown.`;
-await Promise.all(done.map(async (t, i) => {
-  const shown = t.shown.map((s: any) => s.line).filter(Boolean);
-  const before = done.slice(0, i).flatMap((d) => [`Other side: ${d.said}`, `Person: ${d.shown.map((s: any) => s.line).join(" ") || d.pressed?.line || "(nothing)"}`]).join("\n");
-  try {
-    const raw = await chat(MARK, `Documents:\n${Object.entries(docs).map(([n, d]) => `--- ${n} ---\n${d}`).join("\n")}\n\nBefore:\n${before || "(start)"}\n\nThe other side said: ${t.said}\n\nThe helper showed: ${shown.join(" | ") || "(nothing)"}`, 1500, "low");
-    t.mark = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
-  } catch (e: any) { t.mark = { verdict: "unmarked", why: e.message }; }
-  // Figures are checked here: each one must stand in the documents, and in the one named as the source.
-  const all = [...t.shown, ...(t.pressed?.line ? [t.pressed] : []), ...(t.more?.points ?? [])];
-  t.figures = all.flatMap((s: any) => figures(s.line ?? "").flatMap((n) =>
-    !figures(Object.values(docs).join("\n")).includes(n) ? [`${n} is in no document`] : s.source && docs[s.source] && !figures(docs[s.source]).includes(n) ? [`${n} is not in ${s.source}, the source shown`] : []));
-}));
-// The reply to the whole of what was said is the last one. One from before the end of speech was for only a part of it.
-const times = done.filter((t) => t.needs && t.shown.at(-1)?.after > 0).map((t) => t.shown.at(-1).after).sort((a, b) => a - b);
-const early = done.filter((t) => t.shown.some((s: any) => s.after < 0)).map((t) => t.n);
+const facts: any[] = JSON.parse(readFileSync(root + "/data/test/facts.json", "utf8"));
+const used = new Set(facts.map((f) => f.file as string));
+await mark(done, documents(root, SET.files.filter((f) => used.has(f.split("/").at(-1)!))));
+spent += cents() / 100;
+const { count, early, earlyWrong, times, smallTalk } = totals(done);
 for (const t of done) t.wordsWrong = +(missedWords(t.said, t.heard) * 100).toFixed(0);
 const wrongWords = done.reduce((a, t) => a + t.wordsWrong, 0) / done.length;
-const count: Record<string, number> = {};
-for (const t of done) count[t.mark.verdict] = (count[t.mark.verdict] ?? 0) + 1;
 const md = [`# Mock meeting, ${tag}: ${done.length} of ${turns.length} turns, ${new Date().toISOString().slice(0, 16)}`,
-  `Marks: ${Object.entries(count).map(([k, v]) => `${v} ${k}`).join(", ")}. Reply to the whole question, after the end of speech: ${times.length ? `median ${times[times.length >> 1]} s, slowest ${times.at(-1)} s, ${times.filter((x) => x <= 2).length} of ${times.length} within 2 s` : "none"}. Something appeared while they were still talking in turns: ${early.join(", ") || "none"}. Words heard wrong, on average over the turns: ${wrongWords.toFixed(0)}% (numbers written as digits count too). Spent by the harness: ${(spent * 100).toFixed(2)} cents.`,
+  `Marks: ${Object.entries(count).map(([k, v]) => `${v} ${k}`).join(", ")}. Reply to the whole question, after the end of speech: ${times.length ? `median ${times[times.length >> 1]} s, slowest ${times.at(-1)} s, ${times.filter((x) => x <= 2).length} of ${times.length} within 2 s` : "none"}. Lines shown while they were still talking: ${early}, of those wrong: ${earlyWrong}. Silent on small talk where the marker wanted a reply: ${smallTalk}. Words heard wrong, on average over the turns: ${wrongWords.toFixed(0)}% (numbers written as digits count too). Spent by the harness: ${(spent * 100).toFixed(2)} cents.`,
   ...done.map((t) => [`\n## ${t.n}. ${t.kind} (${t.voice}, ${t.seconds} s)`, `They said: ${t.said}`, `Cue heard (${t.wordsWrong}% wrong): ${t.heard ?? "(nothing)"}`,
-    `Cue showed: ${t.shown.map((s: any) => `"${s.line ?? s.state}" [${s.source ?? "no source"}] ${s.after} s after speech ended`).join("; ") || "nothing"}`,
-    t.pressed && `Pressed "Answer, or more": ${t.pressed.line ? `"${t.pressed.line}" [${t.pressed.source ?? "no source"}] after ${t.pressed.after} s` : t.pressed}`,
+    `Cue showed: ${t.shown.map((s: any) => `"${words(s) || s.state}" [${[s.source, s.also?.source].filter(Boolean).join(", ") || "no source"}] ${s.after} s after speech ended`).join("; ") || "nothing"}`,
+    t.pressed && `Pressed "Answer, or more": ${t.pressed.line ? `"${words(t.pressed)}" [${t.pressed.source ?? "no source"}] after ${t.pressed.after} s, marked ${t.pressedVerdict}` : t.pressed}`,
     t.more && `Longer answer: ${t.more.points ? `after ${t.more.after} s: ${t.more.points.map((p: any) => `"${p.line}" [${p.source}]`).join("; ")}` : t.more}`,
     t.back && `Where was I: ${t.back.line ? `"${t.back.line}"${t.back.next ? `, next: "${t.back.next}"` : ""}` : t.back}`,
+    t.early.length && `Early lines, marked alone: ${t.early.map((e: any) => e.verdict).join(", ")}`,
     `Mark: ${t.mark.verdict}${t.mark.needs_reply === undefined ? "" : `, reply needed: ${t.mark.needs_reply ? "yes" : "no"}`}. ${t.mark.why ?? ""}`,
     t.figures.length && `FIGURES: ${t.figures.join(", ")}`].filter(Boolean).join("\n"))].join("\n");
 writeFileSync(`${out}/${tag}.md`, md + "\n");
@@ -303,7 +294,8 @@ writeFileSync(`${out}/${tag}.json`, JSON.stringify(done, null, 1));
 if (live) {
   const asked = done.filter((t) => t.mark.needs_reply), of = (...v: string[]) => asked.filter((t) => v.includes(t.mark.verdict)).length;
   const uncalled = done.filter((t) => t.mark.verdict == "unneeded").length, unmarked = done.filter((t) => t.mark.verdict == "unmarked").length;
-  say(`\nQuestions and worries: ${asked.length}. Cue was right on ${of("right")}, partly right on ${of("partial")}, wrong or silent on ${asked.length - of("right", "partial")}.`);
+  say(`\nQuestions and worries: ${asked.length}. When the buyer had finished, Cue was right on ${of("right")}, partly right on ${of("partial")}, wrong or silent on ${asked.length - of("right", "partial")}.`);
+  if (early) say(`While the buyer was still talking it put up ${early == 1 ? "1 line" : early + " lines"}, ${earlyWrong || "none"} of them wrong.`);
   if (times.length) say(`Its answer came ${times[times.length >> 1].toFixed(1)} s after the question ended, typically, and ${times.at(-1).toFixed(1)} s at the slowest.`);
   if (uncalled) say(`It also showed something ${uncalled == 1 ? "once" : uncalled + " times"} when nothing was asked.`);
   if (unmarked) say(`${unmarked} could not be marked.`);

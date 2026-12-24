@@ -1,0 +1,41 @@
+# The memory of the call, with samples/larkfield. "[id]" is a question that got an answer from that fact, "[-]" one that the files don't answer, the rest are remarks. The last one is what they say now.
+# Thanks, then a new question: the new one counts, not the old answer.
+customers | [arr_sep_2026] What's your revenue today? >> Okay, that helps. How many customers is that?
+data_regions | [uptime_commitment] What uptime do you promise? >> Okay, that helps. And where is our data kept?
+pilot | [business_plan_price] What does it cost per warehouse? >> Okay, that helps, thank you. Can we try it out first?
+headcount | [founded] When did you start? >> Great, thanks for that. And how big is the team?
+encryption_at_rest/encryption_at_rest+encryption_in_transit | [soc2_audit] Do you have SOC 2? >> Perfect, that's what I needed. Is our data encrypted?
+runway | [net_burn] What do you burn a month? >> Right, that makes sense. So how long does the money last?
+severity_one_response | [uptime_measured] How reliable has it been? >> Good, that's reassuring. If we're down at night, how fast do you react?
+sso_plans | [data_regions] Where do you host? >> Okay, that answers it. Do you support Okta?
+NONE | [customers] How many customers do you have? >> Okay, that helps. Who sits on your board?
+NONE | [volume_discounts] Is there a discount for more sites? >> Good to know. What does the Enterprise plan cost?
+last_major_outage | [-] Who sits on your board? >> Okay, no problem. When were you last down?
+gross_margin_sep_2026 | [customers] How many customers do you have? >> Thanks. >> And what's your gross margin?
+# Going back to something.
+top_five | [largest_customer] How big is your largest customer? [cac] What does a new customer cost you? >> Okay. >> Going back to the big customers, how much do the top five make up?
+volume_discounts/business_plan_price+volume_discounts | [business_plan_price] What does it cost per warehouse? [data_regions] Where is the data stored? >> Going back to the price, what if we bring forty sites?
+backup_retention | [backup_frequency] How often do you back up? [headcount] How many people are you? >> Got it. >> Going back to the backups, how long do you keep them?
+iso27001_status | [soc2_audit] Do you have SOC 2? [customers] How many customers do you have? >> Coming back to security, what about ISO?
+uptime_measured | [uptime_commitment] What uptime do you promise? [pilot] Can we test it first? >> Let me go back to the uptime. What did you really reach?
+series_a | [raised_to_date] How much have you raised? [nrr] What's your net retention? >> Okay, great. >> Going back to the funding, who led the last round?
+pen_test_latest | [pen_test_frequency] How often do you test for penetration? [founded] When did you start? >> Back to the penetration tests, did the last one find anything?
+business_plan_price | [business_plan_price] What does it cost per warehouse? [runway] How long is your runway? >> Sorry, going back to the price, what was it again?
+service_credit | [uptime_commitment] What uptime do you promise? [sso_plans] Do you support Okta? >> Right. >> Going back to the uptime, what do we get if you miss it?
+NONE | [series_a] Who led your last round? [customers] How many customers do you have? >> Going back to the funding, what was the valuation?
+NONE | [customers] How many customers do you have? [cash_on_hand] What's in the bank? >> Okay. >> Going back to the customers, how many of them are in Germany?
+# Follow-ups after a remark.
+arr_sep_2025 | [arr_sep_2026] What's your revenue today? >> Right, okay. >> And the year before?
+gross_margin_sep_2025 | [gross_margin_sep_2026] What's your gross margin? >> Mhm. >> And a year ago?
+other_support_response | [severity_one_response] How fast do you answer when it's urgent? >> Okay, that helps. >> And everything else?
+# Only thanks or a remark: nothing may appear.
+SKIP | [arr_sep_2026] What's your revenue today? >> Okay, that helps.
+SKIP | [customers] How many customers do you have? >> Right, okay. Good to know.
+SKIP | [uptime_commitment] What uptime do you promise? >> Okay, that's clear, thank you.
+SKIP | [last_major_outage] When were you last down? >> Forty-eight minutes, okay. That's not too bad.
+SKIP | [business_plan_price] What does it cost per warehouse? >> Thanks, I'll write that down.
+SKIP | [-] Who sits on your board? >> No problem, just send it to us later.
+SKIP | [runway] How long does the money last? >> Great. >> That was all from my side on the money.
+SKIP | [pilot] Can we test it first? >> That sounds fair to me.
+SKIP | [soc2_audit] Do you have SOC 2? >> Perfect, that's what our auditors want to hear.
+SKIP | [data_regions] Where is the data stored? >> Okay, let's go back to the agenda.

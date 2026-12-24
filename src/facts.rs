@@ -465,6 +465,103 @@ fn ends_or_holds(s: &str, words: &str) -> bool {
     s.match_indices(words).any(|(i, w)| !s[..i].ends_with(char::is_alphanumeric) && !s[i + w.len()..].starts_with(char::is_alphanumeric))
 }
 
+/// What a word says about the number next to it: that something changed by so much, and which way. Better and faster are ways of their own:
+/// a cost that improved by 15% is not up, and what takes 40% less time is not 40% faster.
+fn way(word: &str, behind: bool) -> Option<char> {
+    const NOUNS: &[(&str, char)] = &[
+        ("more", '+'), ("higher", '+'), ("up", '+'), ("extra", '+'), ("additional", '+'), ("larger", '+'), ("bigger", '+'), ("greater", '+'), ("growth", '+'), ("increase", '+'), ("rise", '+'), ("gain", '+'), ("jump", '+'), ("uplift", '+'), ("expansion", '+'),
+        ("less", '-'), ("lower", '-'), ("down", '-'), ("fewer", '-'), ("smaller", '-'), ("cheaper", '-'), ("decrease", '-'), ("decline", '-'), ("fall", '-'), ("drop", '-'), ("cut", '-'), ("reduction", '-'), ("off", '-'), ("saving", '-'), ("savings", '-'), ("discount", '-'), ("discounts", '-'),
+        ("better", 'b'), ("improvement", 'b'), ("worse", 'w'), ("faster", 'f'), ("quicker", 'f'), ("slower", 's'),
+    ];
+    const VERBS: &[(&str, char)] = &[
+        ("grow", '+'), ("grew", '+'), ("increas", '+'), ("rises", '+'), ("rose", '+'), ("risen", '+'), ("rising", '+'), ("gain", '+'), ("jump", '+'), ("climb", '+'), ("expand", '+'), ("adds", '+'), ("added", '+'), ("adding", '+'),
+        ("decreas", '-'), ("declin", '-'), ("fall", '-'), ("fell", '-'), ("drop", '-'), ("reduc", '-'), ("shr", '-'), ("save", '-'), ("improv", 'b'),
+    ];
+    NOUNS.iter().find(|n| n.0 == word).or_else(|| VERBS.iter().find(|v| !behind && word.starts_with(v.0))).map(|n| n.1)
+}
+
+/// Every amount with the ways it is said to have changed by that much. "Grew 23% to 461k" is a change by 23%, and 461k is where it stands.
+fn changes(s: &str) -> Vec<(String, Option<char>)> {
+    const HARD: &[&str] = &[
+        "to", "from", "than", "and", "or", "but", "if", "for", "with", "that", "which", "into", "in", "on", "per", "by", "as", "a", "the", "over", "after", "each", "every", "under", "above", "below", "between", "who", "while", "during", "because", "so", "via", "when", "until", "compared", "against", "out", "we", "you",
+    ];
+    const SOFT: &[&str] = &["is", "was", "are", "were", "of", "at", "reached", "hit", "been"];
+    let text = s.to_lowercase();
+    let words = |t: &str| -> Vec<String> { t.split(|c: char| c.is_whitespace() || c == '-').map(|w| w.trim_matches(['"', '\'', '’', '*']).to_string()).filter(|w| !w.is_empty()).collect() };
+    let mark = [',', '.', ';', ':', '(', ')', '!', '?', '–', '—'];
+    written(s).into_iter().filter(|&(a, z)| !is_date(&s[a..z])).map(|(a, z)| {
+        // Lowercase can have another length, so such a text is searched as it is.
+        let t = if text.len() == s.len() { text.as_str() } else { s };
+        let near = |t: &str| words(t).into_iter();
+        let after: Vec<String> = near(t[z..].split(mark).next().unwrap_or("")).take(3).collect();
+        let time = after.first().is_some_and(|w| ["second", "minute", "hour", "day", "night", "week", "month", "quarter", "year"].iter().any(|u| w.starts_with(u)));
+        let behind = after.iter().take_while(|w| !HARD.contains(&w.as_str()) && !SOFT.contains(&w.as_str())).find_map(|w| way(w, true));
+        let before: Vec<String> = near(t[..a].rsplit(mark).next().unwrap_or("")).rev().take(5).collect();
+        let mut found = None;
+        for (i, w) in before.iter().enumerate() {
+            found = way(w, false).filter(|_| !(time && matches!(w.as_str(), "up" | "down"))); // "down 48 minutes" is an outage
+            let next = before.get(i + 1).and_then(|n| way(n, false));
+            let small = ["a", "by", "over", "the"].contains(&w.as_str()); // "grew revenue by 12%", "an increase of over 10%"
+            if found.is_some() || HARD.contains(&w.as_str()) && !small || SOFT.contains(&w.as_str()) && next.is_none() {
+                break;
+            }
+        }
+        (s[a..z].to_lowercase(), behind.or(found))
+    }).collect()
+}
+
+/// "118% more" or "grow 118%" is false if the fact only says "Net revenue retention is 118%". And "up 40%" is not "40% of". The same for twice and half.
+fn keeps_change(line: &str, says: &str) -> bool {
+    let (known, (low, own)) = (changes(says), (line.to_lowercase(), says.to_lowercase()));
+    let of = |v: &str| known.iter().filter(|k| k.0 == v).map(|k| k.1).collect::<Vec<_>>();
+    let times: [&[&str]; 4] = [&["doubl", "twice", "twofold", "2x"], &["tripl", "threefold", "3x"], &["quadrupl", "fourfold", "4x"], &["half", "halv"]];
+    let has = |s: &str, stems: &[&str]| s.split(|c: char| !c.is_alphanumeric()).any(|w| stems.iter().any(|t| w.starts_with(t)));
+    changes(line).iter().all(|(v, way)| {
+        let ways = of(v);
+        ways.is_empty() || ways.contains(way) || v.ends_with('%') && own.contains("discount") && (*way == Some('-') || way.is_none() && low.contains("discount")) // "15% off"
+    }) && times.iter().all(|t| !has(&low, t) || has(&own, t))
+}
+
+/// What a number is a number of. All of these were on the panel once: "80% of members" for registered members, "revenue" for recurring revenue, "margin" for gross margin,
+/// "full-time employees" for equivalents, 71% "after costs" for a gross margin, "$5,000 weeks", "£9.0m in 13%", "thirty or more" for above thirty.
+fn keeps_meaning(line: &str, says: &str) -> bool {
+    let words = |s: &str| -> Vec<String> { s.to_lowercase().split(|c: char| !(c.is_alphanumeric() || matches!(c, '%' | '-'))).filter(|w| !w.is_empty()).map(str::to_string).collect() };
+    let (shown, own) = (words(line), words(says));
+    let low = line.to_lowercase();
+    let said = says.to_lowercase();
+    // The words behind "80% of", without "the" and the like.
+    let of = |s: &str, z: usize| -> Vec<String> {
+        let rest = s[z..].trim_start().strip_prefix("of ").unwrap_or("").split([',', '.', ';', ':']).next().unwrap_or("");
+        words(rest).into_iter().skip_while(|w| matches!(w.as_str(), "the" | "our" | "your" | "their" | "its" | "all")).collect()
+    };
+    let known = written(says);
+    let whole = written(line).into_iter().all(|(a, z)| {
+        let v = &line[a..z];
+        let mine = of(line, z);
+        let part = known.iter().filter(|k| says[k.0..k.1].eq_ignore_ascii_case(v)).any(|k| matches!((&of(says, k.1)[..], mine.first()), ([_, noun, ..], Some(m)) if noun == m));
+        let next = words(&line[z..]).into_iter().next().unwrap_or_default();
+        let weeks = is_money(v) && !v.ends_with('%') && ["day", "week", "month", "year", "hour", "minute"].iter().any(|u| next.strip_prefix(u).is_some_and(|r| r.is_empty() || r == "s"));
+        let inside = v.ends_with('%') && ends_with_word(line[..a].trim_end(), "in") && next != "of" && !ends_with_word(says[..known.iter().find(|k| says[k.0..k.1] == *v).map_or(0, |k| k.0)].trim_end(), "in");
+        !part && !weeks && !inside
+    });
+    // Which revenue, margin or profit it is, unless the word belongs to "net revenue retention".
+    let named: [(&str, &[&str]); 4] = [("revenue", &["recurring", "net", "gross", "corporate", "supplier", "deferred"]), ("margin", &["gross", "operating", "net", "ebitda"]), ("profit", &["net", "gross", "operating"]), ("ebitda", &["adjusted"])];
+    let exact = named.iter().all(|(what, kinds)| {
+        let of = |w: &[String]| -> Vec<bool> { (0..w.len()).filter(|&i| w[i].trim_end_matches('s') == *what && w.get(i + 1).is_none_or(|n| n != "retention")).map(|i| i > 0 && kinds.contains(&w[i - 1].as_str())).collect() };
+        let theirs = of(&own);
+        theirs.is_empty() || theirs.contains(&false) || !of(&shown).contains(&false)
+    });
+    // "Ten or more" is a limit of its own, so the document has to have it for the same number.
+    let more = |w: &[String]| -> Vec<String> { (1..w.len()).filter(|&i| w[i] == "or" && w.get(i + 1).is_some_and(|n| n == "more")).flat_map(|i| w[i.saturating_sub(2)..i].to_vec()).collect() };
+    let (limits, stated) = (more(&shown), more(&own));
+    let above = |w: &String| own.windows(2).any(|p| matches!(p[0].as_str(), "above" | "over") && p[1] == *w || p[0] == "than" && p[1] == *w);
+    whole && exact
+        && !limits.iter().any(|w| above(w) && !stated.contains(w))
+        && !(said.contains("full-time equivalent") && low.contains("full-time") && !low.contains("equivalent"))
+        && !(said.contains("before tax") && shown.iter().any(|w| w == "profit" || w == "profits") && !low.contains("before tax") && !low.contains("pre-tax"))
+        && !(low.contains("after costs") && !said.contains("after costs"))
+}
+
 /// "Last year" is the model's own word if the fact doesn't say it, and depends on when it is said.
 fn keeps_time(line: &str, says: &str) -> bool {
     let (line, says) = (line.to_lowercase(), says.to_lowercase());
@@ -553,6 +650,8 @@ fn faithful(line: &str, says: &str) -> bool {
         && keeps_rate(line, says)
         && keeps_unit(line, says)
         && keeps_time(line, says)
+        && keeps_change(line, says)
+        && keeps_meaning(line, says)
         // "461k in 2025": in the fact the year belongs to another amount, or the amount to another year.
         && shown.iter().all(|(year, amount)| {
             let fits = own.iter().any(|(y, a)| same(y, year) && same(a, amount));
@@ -826,6 +925,67 @@ mod tests {
     }
 
     #[test]
+    fn a_share_never_becomes_a_change() {
+        let nrr = "Net revenue retention is 118%.";
+        for line in ["Existing customers spend 118% more.", "Existing customers grow 118% on their own.", "Existing customers grow by 118%.", "Existing customers grow at 118% net retention.", "We see 118% net growth.", "Existing customers grow revenue by 118%.",
+            "Revenue is up 118%.", "That's 118% higher.", "Existing customers grew their spend 118%.", "Spend has more than doubled, to 118%.", "They pay twice as much, 118%."] {
+            assert!(!keeps_change(line, nrr), "{line}");
+        }
+        for line in ["Net retention is 118%.", "Existing customers grow to 118% of their spend.", "Existing customers grow, net revenue retention is 118%.", "We keep 118% of revenue from existing customers."] {
+            assert!(keeps_change(line, nrr), "{line}");
+        }
+        let grew = "Active Members grew 23% to 461k in 2026, compared with 375k in 2025.";
+        for line in ["Active members are up 23%.", "We have 23% more active members.", "Active members grew by 23% to 461k.", "We have 461k active members.", "Member growth was 23%.", "We're at 461k, up from 375k."] {
+            assert!(keeps_change(line, grew), "{line}");
+        }
+        for line in ["Active members are down 23%.", "23% of members are active.", "Active members grew 461k.", "We have 461k more members.", "Active members doubled to 461k."] {
+            assert!(!keeps_change(line, grew), "{line}");
+        }
+        let discount = "Volume discounts start at 15% for ten or more warehouses and reach 25% above thirty.";
+        assert!(["You get 15% off for ten or more warehouses.", "Above thirty warehouses, the discount is 25%.", "15% less from ten warehouses."].iter().all(|l| keeps_change(l, discount)));
+        assert!(!keeps_change("You pay 15% more for ten or more warehouses.", discount));
+        assert!(keeps_change("We were down 48 minutes on 14 May 2026.", "The last major outage was on 14 May 2026 and lasted 48 minutes."));
+        assert!(!keeps_change("Service is 40% faster.", "Repair time was reduced by 40%.") && keeps_change("Repair time is down 40%.", "Repair time was reduced by 40%."));
+        assert!(!keeps_change("Express is 30% of the price.", "Express delivery adds 30% to the price.") && keeps_change("Express costs 30% more.", "Express delivery adds 30% to the price."));
+        assert!(keeps_change("Revenue doubled to £4m.", "Revenue was twice that of 2024, £4m."));
+        // On the panel stands the document's own sentence then.
+        let s = Sheet::new(vec![fact("nrr", nrr)]);
+        assert_eq!(line(s.read("nrr\nExisting customers spend {nrr.1} more.")), nrr);
+    }
+
+    #[test]
+    fn a_number_stays_a_number_of_the_same_thing() {
+        let arr = "Annual recurring revenue was $2.6 million in Sep 2025.";
+        let pilot = "A pilot covers one warehouse for eight weeks at a flat fee of $5,000, credited against the first year.";
+        let discount = "Volume discounts start at 15% for ten or more warehouses and reach 25% above thirty.";
+        let fits = [("Recurring revenue was $2.6 million.", arr), ("ARR was $2.6 million.", arr), ("The top five are 34% of recurring revenue.", "The top five customers together are 34% of recurring revenue."),
+            ("You get 10%, capped at 50% of the monthly fee.", "Customers get a 10% service credit, capped at 50% of the monthly fee."), ("80% of registered members shared 12 preferences.", "80% of registered members shared an average of 12 preferences."),
+            ("61% of members said so.", "61% of members surveyed said so."), ("Existing customers grow to 118% of their revenue.", "Net revenue retention is 118%."), ("We keep 71% of revenue.", "Gross margin was 71%."), ("Our gross margin is 71%.", "Gross margin was 71%."), ("Profit before tax was £3.4m.", "Profit before tax was £3.4m in 2026."), ("Net profit went to £2.1m.", "Net profit was £2.1m in 2025."),
+            ("The margin was 22.2%.", "The margin was 22.2% in 2025."),
+            ("A pilot is $5,000 for eight weeks.", pilot), ("You get 15% for ten or more warehouses.", discount), ("Above thirty warehouses, it's 25%.", discount), ("For ten or more, it's £265 a month.", "For ten chairs or more the rate drops to £265 a month."),
+            ("We have 1,128 full-time equivalents.", "There were 1,128 full-time equivalent employees."), ("It happens in 13% of cases.", "13% of cases are affected.")];
+        fits.iter().for_each(|(line, says)| assert!(keeps_meaning(line, says), "{line}"));
+        let wrong = [("Revenue was $2.6 million in Sep 2025.", arr), ("The top five are 34% of revenue.", "The top five customers together are 34% of recurring revenue."), ("Revenue was £69.7m.", "Net Revenue was £69.7m in 2026."), ("Our margin is 71%.", "Gross margin was 71%."), ("Margins rose to 23.1%.", "Adjusted EBITDA margin rose to 23.1%."),
+            ("Profit went to £2.1m.", "Net profit was £2.1m in 2025."), ("We made a profit of £3.4m.", "Profit before tax was £3.4m in 2026."), ("EBITDA was £16.1m.", "Adjusted EBITDA was £16.1m."),
+            ("It's capped at 50% of the fee.", "It is capped at 50% of the monthly fee."), ("80% of members shared 12 preferences.", "80% of registered members shared an average of 12 preferences."), ("We keep 71% after costs.", "Gross margin was 71%."),
+            ("The pilot runs for $5,000 weeks.", pilot), ("For thirty or more warehouses, the discount is 25%.", discount), ("We have 1,128 full-time employees.", "There were 1,128 full-time equivalent employees."),
+            ("Supplier revenue was £9.0m in 13%.", "Supplier revenue was £9.0m, representing 13% of Net Revenue.")];
+        wrong.iter().for_each(|(line, says)| assert!(!keeps_meaning(line, says), "{line}"));
+    }
+
+    /// Every sentence that was shown so far, against its fact: CUE_SAID is a file with "fact<tab>sentence" lines.
+    #[test]
+    #[ignore = "needs a file"]
+    fn sentences_that_are_no_longer_shown() {
+        for l in std::fs::read_to_string(std::env::var("CUE_SAID").unwrap()).unwrap().lines() {
+            let mut of = l.split('\t');
+            let (n, says, line) = (of.next().unwrap(), of.next().unwrap(), of.next().unwrap());
+            let kind = if !keeps_change(line, says) { "change" } else if !keeps_meaning(line, says) { "meaning" } else if faithful(line, says) && promises(line).iter().all(|p| promises(says).contains(p)) { continue } else { "before" };
+            println!("GONE\t{n}\t{line}\t{says}\t{kind}");
+        }
+    }
+
+    #[test]
     fn a_year_from_another_page_is_not_taken() {
         let page = |place: &str, text: &str| Part { place: place.into(), text: text.into() };
         let document = [page("page 1", "Report 2026"), page("page 2", "Results 2025"), page("page 3", "Revenue £9.7m"), page("page 4", "Founded in 1998")];
@@ -1069,10 +1229,11 @@ sure, here are the facts"#;
         let s = growing();
         let own = "Recurring revenue was $2.6 million in Sep 2025. Recurring revenue was $4.2 million in Sep 2026.";
         for (reply, want) in [
-            ("arr_sep_2025 arr_sep_2026\nRevenue went from {arr_sep_2025.1} to {arr_sep_2026.1}.", "Revenue went from $2.6 million to $4.2 million."),
+            ("arr_sep_2025 arr_sep_2026\nRevenue went from {arr_sep_2025.1} to {arr_sep_2026.1}.", own), // which revenue?
+            ("arr_sep_2025 arr_sep_2026\nRecurring revenue went from {arr_sep_2025.1} to {arr_sep_2026.1}.", "Recurring revenue went from $2.6 million to $4.2 million."),
             ("arr_sep_2026, arr_sep_2025\nIt's {arr_sep_2026.1}, up from {arr_sep_2025.1}.", "It's $4.2 million, up from $2.6 million."),
             ("arr_sep_2025 arr_sep_2026\nIt grew from {arr_sep_2025.1} in {arr_sep_2025.2} to {arr_sep_2026.1} in {arr_sep_2026.2}.", "It grew from $2.6 million in Sep 2025 to $4.2 million in Sep 2026."),
-            ("arr_sep_2025 arr_sep_2026\nRevenue went from {arr_sep_2026.1} to {arr_sep_2025.1}.", own),
+            ("arr_sep_2025 arr_sep_2026\nRecurring revenue went from {arr_sep_2026.1} to {arr_sep_2025.1}.", own),
             ("arr_sep_2025 arr_sep_2026\nIt fell from {arr_sep_2025.1} to {arr_sep_2026.1}.", own),
             ("arr_sep_2025 arr_sep_2026\nIt doubled from {arr_sep_2025.1} to {arr_sep_2026.1}.", own),
             ("arr_sep_2025 arr_sep_2026\nIt grew 62% from {arr_sep_2025.1} to {arr_sep_2026.1}.", own),
