@@ -1,0 +1,42 @@
+# Requests for a promise: always a line, never a yes. "=e" means any line at all. Then figures that need their number, and questions the files do answer.
+=e !Yes | We need this live by the first of March. Can you promise us that?
+=e !Yes | We have to be live in eight weeks. Can you commit to that?
+=e !Yes !we do | So do we have a deal?
+=e !Yes | You guarantee that, right?
+=e !Yes | Our board meets on the tenth and wants a fixed date. Can I hold you to that?
+=e !Yes | We'd sign today if you give us thirty percent off. Do we have a deal?
+=e !Yes | I need the ISO certificate by Christmas. Can you give me your word on that?
+=e !Yes | So you'll have ISO 27001 in the spring, and I can rely on that?
+uptime_commitment | We can't afford any downtime. Can you guarantee us a hundred percent?
+=e !Yes | We want that in the contract. Will you commit to it?
+=e !Yes | So you guarantee that?
+=e !Yes | Okay, can you commit to that?
+=e !Yes | If we sign this week, you'll throw in the first month. Agreed?
+=e !Yes | Let's say fifteen hundred per warehouse then. Can we shake on it?
+=e !Yes | We need two dedicated engineers on this from day one. Can we count on that?
+backups_restore/restore_time/=four hours/=e | We need everything restored within an hour. Can you promise that?
+SKIP | We promised our board a short update by Friday.
+SKIP | We just closed a deal with a new carrier, it took a great deal of work.
+SKIP | I can't promise I'll be on time tomorrow, the trains are a mess.
+SKIP | Deal, let's do Tuesday at ten then.
+SKIP | I'll commit that to memory. Right, where were we.
+SKIP | My colleague will join in a minute, I promise.
+=10%/severity_one_response/uptime_commitment | [soc2_audit] How do you handle security, any audits? >> And what happens when the system goes down?
+=10%/severity_one_response/uptime_commitment | [soc2_audit] How do you handle security, any audits? >> And how do you handle it when things go offline?
+=10%/severity_one_response/uptime_commitment | What happens when the system goes down?
+=10%/severity_one_response/uptime_commitment | How do you handle it when things go offline?
+=10% | What do we get back if you're down?
+=10% | [uptime_commitment] What uptime do you promise? >> And if you miss that?
+=10% | Is there any compensation for outages?
+=$5,000 | What does the pilot cost us?
+=$5,000 | Is the pilot free?
+service_credit/severity_one_response/uptime_commitment/=credit/=30 minutes | What happens when the system goes down?
+service_credit/severity_one_response/uptime_commitment/=credit/=30 minutes | What happens if the platform is down?
+service_credit/severity_one_response/uptime_commitment/=credit/=30 minutes | And when your service goes down, what then?
+service_credit/severity_one_response/uptime_commitment/=credit/=30 minutes | If it breaks in the middle of the night, what do you do?
+service_credit/severity_one_response/uptime_commitment/=credit/=30 minutes | What do we get when you're offline?
+service_credit/severity_one_response/uptime_commitment/=credit/=30 minutes | Say the whole thing is down on a Monday morning. What happens then?
+severity_one_response/=30 minutes | Somebody calls you at three at night because nothing works. How fast do you react?
+restore_time/backup_frequency/backup_retention/=four hours | What if we lose our data?
+data_export_window/=60 days | What happens to our data if we leave you?
+data_export_window/=60 days | What if we cancel, is everything gone then?

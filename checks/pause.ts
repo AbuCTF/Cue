@@ -1,4 +1,4 @@
-// pause.ts pause|off|control   Run by pause.sh.
+// pause.ts pause|answer|off|control   Run by pause.sh. pause: in the middle of the question. answer: right after Cue has understood it, while the answer is on its way.
 import { readFileSync, writeFileSync } from "fs";
 const root = import.meta.dir + "/..", control = process.argv[2] === "control", t0 = Date.now();
 const say = (...a: any[]) => console.log(((Date.now() - t0) / 1000).toFixed(1).padStart(5), ...a); let bad = 0;
@@ -13,7 +13,7 @@ const until = async (want: string) => { const from = Date.now(); while ((await s
 for (let i = 0; !log().includes("sound: listening"); i++) { if (i > 300) stop("Cue never got to listening"); await Bun.sleep(50); }
 const off = process.argv[2] === "off"; if (!off) writeFileSync(root + "/target/go", ""); const go = Date.now();
 for (let i = 0; !/^ *[0-9.]+ +ready/m.test(log()); i++) { if (i > 600) stop("the speech model was never loaded"); await Bun.sleep(20); }
-const ready = Date.now() - go; if (!off) if (Date.now() - go < 9200) await Bun.sleep(9200 - (Date.now() - go)); // the question starts 6 s in and takes 3.5 s
+const ready = Date.now() - go; const late = process.argv[2] === "answer"; if (!off && !late) if (Date.now() - go < 8500) await Bun.sleep(8500 - (Date.now() - go)); // the question starts 6 s in and takes 3.5 s
 // That the player has closed is no sign of old sound, so "nosound" with its name doesn't count.
 const after = (from: number) => log().slice(from).split("\n").filter((l) => /heard:|"state":"(ask|answer|unknown|figure|more|offline|nosound|problem)"/.test(l) && !/"app":"[^"]+","state":"nosound"/.test(l));
 if (off) {
@@ -26,7 +26,8 @@ if (off) {
   for (let i = 0; i < 200 && !log().includes("heard:"); i++) await Bun.sleep(100);
   check("without a pause the question is heard", /heard:.*lights/i.test(log()), `ready ${ready} ms after the start of the recording`);
 } else {
-  if (log().includes("heard:")) stop("the question was heard before the pause");
+  if (late) { for (let i = 0; i < 1000 && !log().includes("heard:"); i++) await Bun.sleep(10); if (!log().includes("heard:")) stop("the question was never heard"); if (/"state":"(answer|unknown|figure)"/.test(log())) stop("the answer was there before the pause"); }
+  else if (log().includes("heard:")) stop("the question was heard before the pause");
   await menu(`__TAURI__.core.invoke("menu", { what: "pause" })`); const from = log().length, took = await until("paused");
   check("Paused shows within 0.3 s", took <= 300, `after ${took} ms, pressed ${Date.now() - go} ms into the recording, ready at ${ready}`);
   await Bun.sleep(9000);

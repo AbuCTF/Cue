@@ -524,6 +524,28 @@ fn keeps_change(line: &str, says: &str) -> bool {
     }) && times.iter().all(|t| !has(&low, t) || has(&own, t))
 }
 
+/// The condition a fact holds under: "72 hours unless the police ask", "6 years at one reading every ten minutes". Without it the answer says more than the document.
+/// An "if" at the start of the fact doesn't count, because then the question was about exactly that case.
+fn keeps_condition(line: &str, says: &str) -> bool {
+    const MARKS: [&str; 15] = ["capped", "only", "up to", "unless", "except", "excluding", "not counted", "not included", "measured on", "before", "at most", "at one", "with the", "without", "if"];
+    let plain = |s: &str| format!(" {} ", s.to_lowercase().split(|c: char| !(c.is_alphanumeric() || c == '-')).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "));
+    let (shown, own) = (plain(line), plain(says));
+    let own = own.strip_prefix(" if ").unwrap_or(&own);
+    MARKS.iter().map(|m| format!(" {m} ")).all(|m| !own.contains(&m) || shown.contains(&m))
+}
+
+/// "You get a service credit" says too little if the fact has "a 10% service credit", and so does "a flat fee" for "a flat fee of $5,000".
+/// A line without any number may still answer: "Fenwick Ventures led the last round" needs no amount.
+fn keeps_figure(line: &str, says: &str) -> bool {
+    let words = |s: &str| -> Vec<String> { s.to_lowercase().split(|c: char| !(c.is_alphanumeric() || c == '-')).filter(|w| !w.is_empty()).map(str::to_string).collect() };
+    let shown = words(line);
+    !digits(line).is_empty() || written(says).into_iter().filter(|&(a, z)| is_money(&says[a..z])).all(|(a, z)| {
+        let after: Vec<String> = words(says[z..].split([',', '.', ';']).next().unwrap_or("")).into_iter().take_while(|w| !matches!(w.as_str(), "of" | "in" | "for" | "per" | "on" | "a" | "and" | "to" | "off" | "each")).take(2).collect();
+        let before = words(says[..a].trim_end().strip_suffix(" of").unwrap_or("")).pop();
+        !after.iter().chain(&before).any(|w| w.len() > 2 && shown.contains(w))
+    })
+}
+
 /// What a number is a number of. All of these were on the panel once: "80% of members" for registered members, "revenue" for recurring revenue, "margin" for gross margin,
 /// "full-time employees" for equivalents, 71% "after costs" for a gross margin, "$5,000 weeks", "£9.0m in 13%", "thirty or more" for above thirty.
 fn keeps_meaning(line: &str, says: &str) -> bool {
@@ -758,7 +780,7 @@ impl Sheet {
         let says = &ids.iter().map(|i| Some(self.facts.get(*i)?.says.as_str())).collect::<Option<Vec<_>>>()?.join(" ");
         let slots = written(says);
         let names: Vec<String> = digits(&slots.iter().rev().fold(says.clone(), |s, &(a, z)| format!("{} {}", &s[..a], &s[z..])));
-        (digits(&typed).iter().all(|n| names.contains(n)) && faithful(&shown, says) && promises(&shown).iter().all(|p| promises(says).contains(p))).then_some(shown)
+        (digits(&typed).iter().all(|n| names.contains(n)) && faithful(&shown, says) && (ids.len() > 1 || keeps_condition(&shown, says) && keeps_figure(&shown, says)) && promises(&shown).iter().all(|p| promises(says).contains(p))).then_some(shown)
     }
 
     /// Turns the model's reply into something safe to show.
@@ -975,6 +997,35 @@ mod tests {
         wrong.iter().for_each(|(line, says)| assert!(!keeps_meaning(line, says), "{line}"));
     }
 
+    #[test]
+    fn an_answer_names_the_figure_of_what_it_names() {
+        let credit = "Below the commitment, customers get a 10% service credit for each full hour of downtime, capped at 50% of the monthly fee.";
+        assert!(!keeps_figure("You get a service credit for each full hour down.", credit));
+        assert!(keeps_figure("You get a 10% service credit.", credit) && !keeps_condition("You get a 10% service credit.", credit));
+        let pilot = "A pilot covers one warehouse for eight weeks at a flat fee of $5,000, credited against the first year.";
+        assert!(!keeps_figure("A pilot is one warehouse for eight weeks at a flat fee.", pilot) && keeps_figure("The pilot covers one warehouse for eight weeks.", pilot));
+        assert!(keeps_figure("Fenwick Ventures led the last round.", "The most recent round was a $7 million Series A in March 2025 led by Fenwick Ventures."));
+        assert!(keeps_figure("Yes, that is included.", "Support is included and answered within 30 minutes."));
+    }
+
+    #[test]
+    fn an_answer_keeps_the_condition_of_its_fact() {
+        let s = Sheet::new(vec![
+            fact("battery", "The sensor's battery lasts 6 years at one reading every ten minutes."),
+            fact("pictures", "Pictures are deleted after 72 hours unless the police ask for them."),
+            fact("parts", "Spare parts are kept for up to 15 years, but only for our own lifts."),
+            fact("month", "The clinic pays nothing for that month if the repair takes longer than 5 days."),
+            fact("network", "If the network fails, faults are sent within 2 days."),
+        ]);
+        let line = |r: &str| match s.read(r) { Reply::Answer { line, .. } => line, _ => String::new() };
+        assert_eq!(line("battery\nThe battery lasts {battery.1} years."), "The sensor's battery lasts 6 years at one reading every ten minutes.");
+        assert_eq!(line("battery\nIt lasts {battery.1} years at one reading every ten minutes."), "It lasts 6 years at one reading every ten minutes.");
+        assert_eq!(line("pictures\nAfter {pictures.1} hours."), "Pictures are deleted after 72 hours unless the police ask for them.");
+        assert_eq!(line("parts\nUp to {parts.1} years, only for our own lifts."), "Up to 15 years, only for our own lifts.");
+        assert_eq!(line("month\nYou pay nothing for that month."), "The clinic pays nothing for that month if the repair takes longer than 5 days.");
+        assert_eq!(line("network\nFaults are sent within {network.1} days."), "Faults are sent within 2 days.");
+    }
+
     /// Every sentence that was shown so far, against its fact: CUE_SAID is a file with "fact<tab>sentence" lines.
     #[test]
     #[ignore = "needs a file"]
@@ -982,7 +1033,7 @@ mod tests {
         for l in std::fs::read_to_string(std::env::var("CUE_SAID").unwrap()).unwrap().lines() {
             let mut of = l.split('\t');
             let (n, says, line) = (of.next().unwrap(), of.next().unwrap(), of.next().unwrap());
-            let kind = if !keeps_change(line, says) { "change" } else if !keeps_meaning(line, says) { "meaning" } else if faithful(line, says) && promises(line).iter().all(|p| promises(says).contains(p)) { continue } else { "before" };
+            let kind = if !keeps_change(line, says) { "change" } else if !keeps_meaning(line, says) { "meaning" } else if !keeps_condition(line, says) { "condition" } else if !keeps_figure(line, says) { "figure" } else if faithful(line, says) && promises(line).iter().all(|p| promises(says).contains(p)) { continue } else { "before" };
             println!("GONE\t{n}\t{line}\t{says}\t{kind}");
         }
     }

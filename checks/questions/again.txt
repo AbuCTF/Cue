@@ -1,0 +1,37 @@
+# The same question again in the same call: it is answered again. A remark with the words of an answered question still gets nothing.
+logo_churn | [logo_churn] People stick around, or do you see folks canceling >> People stick around, or do you see folks canceling
+logo_churn | [logo_churn] How many clients walk away in a year >> How many clients walk away in a year
+logo_churn/nrr | [logo_churn] How's retention looking >> How's retention looking
+nrr | [nrr] Do existing accounts grow over time >> Do existing accounts grow over time
+runway | [runway] If you didn't raise another penny, when would the lights go off >> If you didn't raise another penny, when would the lights go off
+net_burn | [net_burn] How much are you going through every month >> How much are you going through every month
+cash_on_hand | [cash_on_hand] What's left in the bank >> What's left in the bank
+arr_sep_2026 | [arr_sep_2026] Where's revenue at today >> Where's revenue at today
+largest_customer/top_five_customers/34% | [largest_customer] Are you leaning too hard on one big account >> Are you leaning too hard on one big account
+cac/13 months | [cac] What does it cost you to land a new logo >> What does it cost you to land a new logo
+gross_margin_sep_2026 | [gross_margin_sep_2026] What do your margins look like >> What do your margins look like
+series_a/raised_to_date | [series_a] Who put money in last time >> Who put money in last time
+headcount | [headcount] How big is the team these days >> How big is the team these days
+last_major_outage | [last_major_outage] Tell me about the last time things broke badly >> Tell me about the last time things broke badly
+service_credit | [service_credit] And if you go down in the middle of our peak season, do we get anything back >> And if you go down in the middle of our peak season, do we get anything back
+uptime_commitment/uptime_measured | [uptime_commitment] How often is the thing actually up >> How often is the thing actually up
+soc2_audit/iso27001_status | [soc2_audit] Are you audited by anyone >> Are you audited by anyone
+pilot | [pilot] Could we dip a toe in first before rolling this out everywhere >> Could we dip a toe in first before rolling this out everywhere
+volume_discounts | [volume_discounts] We've got forty sites, so I'd expect a better number than that >> We've got forty sites, so I'd expect a better number than that
+restore_time/backup_frequency | [restore_time] If somebody wipes the database, how long until we're back >> If somebody wipes the database, how long until we're back
+data_export_window/60 days | [data_export_window] Say we leave you, can we take our stuff with us >> Say we leave you, can we take our stuff with us
+SKIP | [runway] How long will your money last? >> Okay, so the money lasts, good.
+SKIP | [runway] How long will your money last? >> How long the money lasts, that was my question last week to another company as well.
+SKIP | [uptime_measured] What uptime did you really reach? >> Right, the uptime you really reached, I'm writing that down.
+SKIP | [pilot] What does the pilot cost? >> The pilot, yes. Got it, thank you.
+SKIP | [headcount] How many people are you? >> Ah, we're about the same number of people ourselves.
+SKIP | [data_regions] Where is our data kept? >> Where the data is kept, Tom, did you get that?
+SKIP | [customers] How many customers do you have? >> I'd asked how many customers you have because my boss wanted to know.
+SKIP | [sso_plans] Do you support Okta? >> Okta, great, that's what we use too.
+SKIP | [last_major_outage] When was your last outage? >> Yeah, we had an outage last month, that was a long night.
+SKIP | [cash_on_hand] How much cash do you have? >> Mm, cash on hand, okay.
+runway | [runway] How long will your money last? >> Sorry, how long will your money last?
+runway | [runway] How long will your money last? >> I didn't catch that, how long?
+pilot | [pilot] What does the pilot cost? >> Say that again, what does the pilot cost?
+customers | [customers] How many customers do you have? >> The number of customers again, please?
+data_regions | [data_regions] Where is our data kept? >> Sorry, the line dropped. Where is our data kept?

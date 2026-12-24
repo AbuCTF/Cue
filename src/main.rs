@@ -28,7 +28,7 @@ use setup::{Act, Setup};
 use speech::Speech;
 use window::Side;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 use tauri::tray::{MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -56,7 +56,8 @@ fn data() -> PathBuf {
 /// CUE_GAIN makes a recording played very quietly loud again. CUE_ASIDE moves the panel that many pixels sideways.
 /// CUE_QUIT closes the app properly after that many seconds. CUE_START presses Start listening. CUE_DATA=1 uses data/test and CUE_DATA=2 data/samples, so a test can't touch real files or a real key.
 /// CUE_HEARD prints what was heard, which otherwise is never written anywhere.
-/// CUE_HANG makes the first window take that many seconds longer to open.
+/// CUE_HANG makes the first window take that many seconds longer to open. CUE_LATE makes Cue give up opening after that many, not after three minutes.
+/// CUE_SCALE=1.25 places everything as if the displays were scaled to 125%, for checks/place.sh.
 /// CUE_SHOWN turns privacy off, to prove that the capture check can see the panel at all.
 pub fn test_switch(name: &str) -> Option<f32> {
     if cfg!(debug_assertions) { std::env::var(name).ok()?.parse().ok() } else { None }
@@ -660,20 +661,69 @@ fn menu_ready(shared: tauri::State<Arc<Shared>>, h: i32) {
     shared.menu.open(h);
 }
 
-/// How long the last run may take to close before Cue gives up.
-const START_WITHIN: Duration = Duration::from_secs(30);
+/// How long the last run may take to close before Cue gives up. It has been seen to take 50 seconds.
+const START_WITHIN: Duration = Duration::from_secs(90);
 
-/// How long opening may take in all, if a call to Windows never returns. A start that worked took up to 32 seconds on a PC with every core busy.
-const HANG: Duration = Duration::from_secs(60);
+/// After this long, one line says that Cue is opening. A normal start is over by then.
+const SAY_AFTER: Duration = Duration::from_secs(5);
+
+/// How long opening may take in all, if a call to Windows never returns. A start that worked took up to 32 seconds on a PC with every core busy, and 60 weren't always enough.
+const HANG: Duration = Duration::from_secs(180);
+
+/// How far opening is. It happens on the window's own thread, so only another one can notice that it hangs. Whoever changes this first decides.
+#[derive(Default)]
+struct Launch(AtomicU8);
+
+impl Launch {
+    const WAITING: u8 = 0;
+    const READY: u8 = 1; // the page is there, but not yet on the screen
+    const UP: u8 = 2;
+    const FAILED: u8 = 3;
+
+    fn step(&self, from: u8, to: u8) -> bool {
+        self.0.compare_exchange(from, to, Relaxed, Relaxed).is_ok()
+    }
+
+    fn at(&self) -> u8 {
+        self.0.load(Relaxed)
+    }
+
+    /// Says what is going on for as long as nothing else can, and ends Cue if it can't open.
+    fn watch(&self, screen: String, begun: Instant) {
+        // Once the page is ready the line doesn't begin any more, or it would flash up right before the panel.
+        while self.at() == Self::READY || self.at() == Self::WAITING && begun.elapsed() < SAY_AFTER {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let (mut failed, patience) = (None, test_switch("CUE_LATE").map_or(HANG, Duration::from_secs_f32));
+        let mut say = || {
+            if begun.elapsed() > patience && self.step(Self::WAITING, Self::FAILED) {
+                eprintln!("Cue can't open: Windows doesn't answer");
+            }
+            match self.at() {
+                Self::UP => None,
+                Self::FAILED => (failed.get_or_insert_with(Instant::now).elapsed() < Duration::from_secs(10)).then_some(window::NOT_OPEN),
+                _ => Some(window::OPENING),
+            }
+        };
+        window::notice(screen, &mut say);
+        while say().is_some() {
+            std::thread::sleep(Duration::from_millis(200)); // Windows refused the line
+        }
+        if self.at() == Self::FAILED {
+            std::process::exit(1);
+        }
+    }
+}
+
+/// Stops this thread for good, because Cue is about to end.
+fn stand_still() -> ! {
+    loop {
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
 
 /// How long a second Cue waits for the first one to close before it ends.
 const CLOSING: Duration = Duration::from_secs(5);
-
-/// Says that Cue couldn't open, and ends it.
-fn give_up(screen: String) -> ! {
-    window::notice(screen);
-    std::process::exit(1)
-}
 
 /// Windows that never show up in a screen share. Nothing is visible until it is placed.
 fn private_window(app: &tauri::App, name: &str, page: &str, takes_keys: bool, until: Instant) -> Result<WebviewWindow> {
@@ -722,7 +772,7 @@ fn panel(only: Option<apps::App>, runtime: tokio::runtime::Runtime) -> Result<()
             return Ok(());
         }
     };
-    let opening = window::Opening::now();
+    let (opening, begun) = (window::Opening::now(), Instant::now());
     let (acts, acted) = mpsc::channel::<Act>();
     let (tx, rx) = mpsc::channel::<Event>();
     let (soon, asked_soon) = mpsc::channel::<Soon>();
@@ -735,28 +785,19 @@ fn panel(only: Option<apps::App>, runtime: tokio::runtime::Runtime) -> Result<()
         .setup(move |app| {
             let screen = std::fs::read_to_string(data().join("screen")).unwrap_or_default();
             let until = Instant::now() + START_WITHIN;
-            // Opening happens on this thread, so only another one can notice that it hangs. Whoever sets this first decides.
-            let decided = Arc::new(AtomicBool::new(false));
-            let (late, on) = (decided.clone(), screen.clone());
-            std::thread::spawn(move || {
-                std::thread::sleep(HANG);
-                if !late.swap(true, Relaxed) {
-                    eprintln!("Cue can't open: Windows doesn't answer");
-                    give_up(on);
-                }
-            });
+            let launch = Arc::new(Launch::default());
+            let (late, on) = (launch.clone(), screen.clone());
+            std::thread::spawn(move || late.watch(on, begun));
             std::thread::sleep(Duration::from_secs_f32(test_switch("CUE_HANG").unwrap_or(0.0)));
             let pages = private_window(app, "menu", "menu.html", true, until)
                 // Last, because its page talks to the app as soon as it loads.
                 .and_then(|menu| Ok((menu, private_window(app, "panel", "panel.html", false, until)?)));
-            while decided.swap(true, Relaxed) {
-                std::thread::sleep(Duration::from_secs(1)); // too late: the notice is up, and Cue ends with it
-            }
             let (menu_page, page) = match pages {
                 Ok(pages) => pages,
                 Err(e) => {
                     eprintln!("Cue can't open: {e}");
-                    give_up(screen);
+                    launch.step(Launch::WAITING, Launch::FAILED);
+                    stand_still();
                 }
             };
             let shared = Arc::new(Shared {
@@ -826,6 +867,10 @@ fn panel(only: Option<apps::App>, runtime: tokio::runtime::Runtime) -> Result<()
             let s = shared.clone();
             std::thread::spawn(move || {
                 let _ = wait_for_page.recv();
+                if !launch.step(Launch::WAITING, Launch::READY) {
+                    stand_still(); // too late: the line that Cue couldn't open is up
+                }
+                let ready = Instant::now();
                 let _ = page.emit("solid", s.solid()); // before anything is shown
                 let _ = page_up.send(());
                 wake(&page);
@@ -840,6 +885,10 @@ fn panel(only: Option<apps::App>, runtime: tokio::runtime::Runtime) -> Result<()
                     window::watch(&s.panel, &s.menu);
                     s.keep_list(page.app_handle());
                     s.tell_place(page.app_handle()); // the screen or its scaling can change at any time
+                    // Not before the panel is really there, so the line and the panel follow without a gap. It may not be allowed to show now.
+                    if launch.at() == Launch::READY && (s.panel.visible() || ready.elapsed() > SAY_AFTER) {
+                        launch.step(Launch::READY, Launch::UP);
+                    }
                     std::thread::sleep(Duration::from_millis(200));
                 }
             });

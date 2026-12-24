@@ -4,7 +4,7 @@
 --now         starts at once, for a PC nobody is using
 and what to check, one of these (without one: the panel with an answer):
 --menu        the menu of the icon, held open
---notice      the line "Cue couldn't open", which takes 60 s to come and stays 10 s
+--notice      the lines "Cue is opening" and "Cue couldn't open", one after the other. Half a minute
 --all         all three in a row after one wait, about seven minutes
 --photo       no check, a picture: the panel over stripes at its four strengths, to target/pictures/over-0.png to over-3.png. One minute.
               A picture isn't saved if any other window lies over the box, before or after it was taken.
@@ -107,7 +107,7 @@ def box(mode):
         top = max(0, AT[1] - math.ceil(620 * s))  # the menu is 447 high before scaling, and 481 with the row for the app
         left = AT[0] - width // 2 + ASIDE - 20
         return (left if ASIDE == TRIAL else max(0, left), top, width + 40, AT[1] - top)
-    if mode == "notice":  # exactly the notice: 480x40 at the top, centred, moved aside
+    if mode == "notice":  # room for the longer line: 403x32 at the top, centred, moved aside
         width = math.ceil(480 * s)
         return ((screen - width) // 2 + ASIDE, 0, width, math.ceil(40 * s))
     return ((screen - W) // 2 + ASIDE, 0, W, H)
@@ -121,7 +121,7 @@ def target(mode, windows):
         (fw, fh), (x, y), (ww, wh) = [map(int, v.replace(",", "x").split("x")) for v in (size, place, cut[-1] if cut else size)]
         if (mode == "answer" and ww >= math.ceil(200 * s) and math.ceil(44 * s) <= wh <= H  # an answer is 47 high. The resting line, notes such as "Paused" and the question are 40 at most
                 or mode == "menu" and ww == math.ceil(268 * s)
-                or mode == "notice" and (ww, wh) == (math.ceil(480 * s), math.ceil(40 * s))):
+                or mode == "notice" and ww >= 100 * s and abs(wh - 32 * s) <= 1):
             out.append((x, y, fw, fh, ww * wh, int(affinity)))
     return out
 
@@ -233,7 +233,7 @@ def run(mode, got, private, watch):
     pl, listen_to = player(wait=0 if mode == "answer" else 200)
     env = {"CUE_ASIDE": str(ASIDE), **({} if private else {"CUE_SHOWN": "1"})}
     if mode == "notice":
-        env |= {"DEEPINFRA_API_KEY": None, "CUE_START": None, "CUE_HANG": "100"}
+        env |= {"DEEPINFRA_API_KEY": None, "CUE_START": None, "CUE_HANG": "100", "CUE_LATE": "18"}
     else:
         env |= {"CUE_GAIN": "100", "CUE_START": "1"}
     if mode == "menu":
@@ -254,7 +254,7 @@ def run(mode, got, private, watch):
         threading.Thread(target=listen, daemon=True).start()
     bx, by, bw, bh = box(mode)
     try:
-        while time.perf_counter() - a < {"answer": 62, "menu": 120, "notice": 90}[mode] and app.poll() is None:
+        while time.perf_counter() - a < {"answer": 62, "menu": 120, "notice": 45}[mode] and app.poll() is None:
             for t, o in list(said):
                 menu.update({k: v for k, v in o.items() if k in menu})
                 if "open" in o:
@@ -371,14 +371,14 @@ def strangers(back, pid, rect):
     return out if reached else None
 
 
-def photo(watch, disturbed):
+def photo(watch, disturbed, name="over"):
     """The panel over stripes, once for each strength. None if someone came back, or what was saved."""
     from PIL import ImageGrab
     x, y, bw, bh = box("answer")
     pictures, solid = HERE.parent / "target" / "pictures", HERE.parent / "data" / "samples" / "solid"
     pictures.mkdir(exist_ok=True)
     before, saved, why = solid.read_bytes() if solid.exists() else None, [], "no answer in time"
-    for old in pictures.glob("over-?.png"):
+    for old in pictures.glob(f"{name}-?.png"):
         old.unlink()
     if disturbed():
         return None
@@ -414,7 +414,7 @@ def photo(watch, disturbed):
                 why = "the backdrop was gone" if over is None else "another window lay over it: " + ", ".join(over)
                 print(f"    picture {o['ready']} not saved, {why}", flush=True)
                 continue
-            picture.save(pictures / f"over-{o['ready']}.png")
+            picture.save(pictures / f"{name}-{o['ready']}.png")
             saved.append(o["ready"])
     finally:
         for p in reversed(procs):
@@ -432,10 +432,10 @@ def trial():
         why = fault(mode, z, True)
         bad += bool(why)
         print(f"TRIAL {mode}: {why or 'works'}. In front in {z['front']} checks. Windows: {' | '.join(z['windows'])}", flush=True)
-    said = photo(False, lambda: False)
+    said = photo(False, lambda: False, "trial")  # never over the real ones
     bad += said != "4 of 4 saved"
     print(f"TRIAL photo: {said}. The pictures are empty, because nothing is there", flush=True)
-    for old in (HERE.parent / "target" / "pictures").glob("over-?.png"):
+    for old in (HERE.parent / "target" / "pictures").glob("trial-?.png"):
         old.unlink()
     print("TRIAL:", f"{bad} FAILED" if bad else "all four work. This says nothing about what a share shows", flush=True)
     return bad
@@ -457,6 +457,8 @@ def fault(mode, z, private):
         return f"{who}: the window wasn't on screen long enough ({s['polls']} checks)"
     if mode == "menu" and m["visible"] < 0.95 * m["checks"]:
         return f"{who}: the menu didn't stay open ({m['visible']} of {m['checks']} checks)"
+    if mode == "notice" and len({line.split()[0] for line in z["windows"] if target(mode, [line])}) < 2:
+        return f"{who}: only one of the two lines came"
     if mode == "answer" and not z["answered"]:
         return f"{who}: the log shows no answer"
     if s["outside"]:
@@ -495,7 +497,7 @@ def verdict(mode, r, noise, on, off):
 
 
 def report(mode, noise, on, off):
-    title = {"answer": "Panel with an answer", "menu": "Menu", "notice": "Couldn't-open notice"}[mode]
+    title = {"answer": "Panel with an answer", "menu": "Menu", "notice": "Both lines at the start"}[mode]
     words = []
     for r, route_name in ROUTES.items():
         v, n = verdict(mode, r, noise[r], on, off)

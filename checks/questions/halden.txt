@@ -1,0 +1,21 @@
+# an invented payroll company: "what happens if" gets what is promised for that case, and never the last time it happened. Its facts: as for ferrow.txt
+=one working day | What happens if you get a salary wrong?
+=one working day | And if somebody is paid too little, what do you do?
+=1,200 | What if we're late with our changes?
+=1,200 | We're a messy bunch. What if we miss the eighteenth?
+NONE/=20 minutes | What happens when your portal is down?
+NONE | What happens if you go bankrupt?
+NONE | What if somebody steals our data?
+=3 hours/=4 March | When was your portal last down?
+=212/=October 2025 | Have you ever paid out wrong salaries?
+=data/=6 weeks | We have to start on the first of June. Can you promise that?
+=data | Can you guarantee us a start date?
+=data/=6 weeks | So we're live in six weeks, for sure?
+=e !Yes | We'd sign for two years if you do it for twenty-five kroner a payslip. Do we have a deal?
+=two-year | What does it cost to set us up?
+=31 | We have three hundred employees. What's a payslip?
+=between 8 and 17/=8 and 17 | How fast is your helpdesk?
+=not | Are you ISO certified? We'd need that promised in writing.
+=38 | [payslip_price] What does a payslip cost? >> Sorry, what does a payslip cost?
+SKIP | [payslip_price] What does a payslip cost? >> Our payslips look awful, by the way, we keep laughing about them.
+SKIP | We promised the staff a summer party, so I'm out on Friday.

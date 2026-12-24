@@ -143,7 +143,12 @@ impl Panel {
         take(self.hwnd());
     }
 
-    /// The same when Cue opens, but only if the person has gone nowhere else since `opened`.
+    /// Whether it is really there right now.
+    pub fn visible(&self) -> bool {
+        shown(self.hwnd())
+    }
+
+    /// The same as `take_keyboard` when Cue opens, but only if the person has gone nowhere else since `opened`.
     pub fn take_keyboard_since(&self, opened: Opening) {
         // SAFETY: a plain call on a window this app owns.
         let _ = unsafe { PostMessageW(Some(self.hwnd()), TAKE, WPARAM(opened.front as usize), LPARAM(opened.tick as isize)) };
@@ -559,25 +564,36 @@ unsafe extern "system" fn on_message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
     }
 }
 
-const NOTICE: &str = "Cue couldn’t open. Wait a minute, then start it again.";
-const NOTICE_SIZE: (i32, i32) = (480, 40);
+pub const OPENING: &str = "Cue is opening";
+pub const NOT_OPEN: &str = "Cue couldn’t open. Wait a minute, then start it again";
 
-/// One line in the panel's place, for when the pages can't be opened. Drawn by Windows, but shown by `Panel`, so the same rules
-/// hold: hidden from capture first, never the keyboard. Returns once it is gone again.
-pub fn notice(screen: String) {
+/// One line in the panel's place, for as long as the pages aren't there. Drawn by Windows, but shown by `Panel`, so the same rules
+/// hold: hidden from capture first, never the keyboard, clicks go through. `say` is asked again and again what it should say, and it ends with nothing.
+pub fn notice(screen: String, mut say: impl FnMut() -> Option<&'static str>) {
+    let Some(mut text) = say() else { return };
     // SAFETY: the class and the window belong to this thread, and `draw_notice` has the signature Windows expects.
     let made = unsafe {
         let class = WNDCLASSW { lpfnWndProc: Some(draw_notice), hInstance: GetModuleHandleW(None).unwrap_or_default().into(), lpszClassName: w!("CueNotice"), ..Default::default() };
         RegisterClassW(&class);
         // On top from the start. Asked for later, Windows says yes and leaves the window under everything else, because Cue isn't in front.
-        CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, class.lpszClassName, &HSTRING::from(NOTICE), WS_POPUP, 0, 0, 0, 0, None, None, Some(class.hInstance), None)
+        CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, class.lpszClassName, &HSTRING::from(text), WS_POPUP, 0, 0, 0, 0, None, None, Some(class.hInstance), None)
     };
     let Ok(hwnd) = made else { return };
-    let panel = Panel::new(hwnd, screen);
+    let panel = Panel::new(hwnd, screen.clone());
     panel.no_room();
-    panel.resize(NOTICE_SIZE.0, NOTICE_SIZE.1, Side::Middle);
-    let since = Instant::now();
-    while since.elapsed() < Duration::from_secs(10) {
+    let mut sized = None;
+    loop {
+        let dpi = pick_screen(&screen).map_or(96, |s| s.dpi);
+        if sized.replace((text, dpi)) != Some((text, dpi)) {
+            let (w, h) = notice_size(text, dpi);
+            let plain = |v: i32| (v * 96 + dpi as i32 - 1) / dpi as i32;
+            // SAFETY: plain calls on a window of this thread.
+            unsafe {
+                let _ = SetWindowTextW(hwnd, &HSTRING::from(text));
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+            panel.resize(plain(w), plain(h), Side::Middle);
+        }
         let mut msg = MSG::default();
         // SAFETY: `msg` lives on this stack and the window is this thread's own.
         while unsafe { PeekMessageW(&mut msg, Some(hwnd), 0, 0, PM_REMOVE) }.as_bool() {
@@ -585,9 +601,37 @@ pub fn notice(screen: String) {
         }
         panel.check();
         std::thread::sleep(Duration::from_millis(50));
+        match say() {
+            Some(next) => text = next,
+            None => break,
+        }
     }
     // SAFETY: made above, on this thread.
     let _ = unsafe { DestroyWindow(hwnd) };
+}
+
+fn round(v: i32, dpi: u32) -> i32 {
+    (f64::from(v) * f64::from(dpi) / 96.0).round() as i32
+}
+
+/// The font of the notice. To be released with `DeleteObject`.
+fn notice_font(dpi: u32) -> HFONT {
+    // SAFETY: a plain call. If the font is missing, Windows takes another one.
+    unsafe { CreateFontW(-round(17, dpi), 0, 0, 0, FW_NORMAL.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, w!("Cambria")) }
+}
+
+/// How big the notice is with this text, in pixels.
+fn notice_size(text: &str, dpi: u32) -> (i32, i32) {
+    let (mut text, mut all): (Vec<u16>, _) = (text.encode_utf16().collect(), RECT::default());
+    // SAFETY: only measures, on a place to draw in memory. What is made here is released here.
+    unsafe {
+        let (dc, font) = (CreateCompatibleDC(None), notice_font(dpi));
+        let before = SelectObject(dc, font.into());
+        DrawTextW(dc, &mut text, &mut all, DT_CALCRECT | DT_SINGLELINE);
+        SelectObject(dc, before);
+        let _ = (DeleteObject(font.into()), DeleteDC(dc));
+    }
+    (all.right + 2 * round(16, dpi), round(32, dpi))
 }
 
 unsafe extern "system" fn draw_notice(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -612,14 +656,16 @@ unsafe extern "system" fn draw_notice(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
 fn draw_line(dc: HDC, mut all: RECT, text: &mut [u16], dpi: u32) {
     // SAFETY: plain calls on a place to draw that the caller owns. What is made here is released here.
     unsafe {
-        FillRect(dc, &all, HBRUSH(GetStockObject(BLACK_BRUSH).0));
-        let font = CreateFontW(-(17 * dpi as i32 / 96), 0, 0, 0, FW_NORMAL.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, w!("Segoe UI"));
+        let (frame, white) = (CreateSolidBrush(COLORREF(0x00cd_cccb)), HBRUSH(GetStockObject(WHITE_BRUSH).0)); // colours are blue, green, red
+        FillRect(dc, &all, frame);
+        FillRect(dc, &RECT { left: 1, top: 1, right: all.right - 1, bottom: all.bottom - 1 }, white);
+        let font = notice_font(dpi);
         let before = SelectObject(dc, font.into());
         SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, COLORREF(0x00f4_f6f6)); // blue, green, red
+        SetTextColor(dc, COLORREF(0x001b_1814));
         DrawTextW(dc, text, &mut all, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         SelectObject(dc, before);
-        let _ = DeleteObject(font.into());
+        let _ = (DeleteObject(font.into()), DeleteObject(frame.into()));
     }
 }
 
@@ -697,7 +743,8 @@ impl Screen {
         // Never bigger than the display, because Windows may refuse that and then it would never be right.
         let (w, h) = (self.scale(size.0).min(wide), self.scale(size.1).min(m.bottom - m.top));
         let (middle, off) = (m.left + wide / 2, self.scale(HALF_BAR + GAP) - self.scale(SHADOW));
-        let beside = self.scale(self.beside() + 2 * SHADOW).max(w);
+        // With a little to spare: the page rounds up, and a window that is one pixel wider would have to be moved, which hides it for a moment.
+        let beside = self.scale(self.beside() + 2 * SHADOW + 4).max(w);
         let (left, room, cut) = match side {
             Side::Left => (middle - off - beside, beside, beside - w),
             Side::Right => (middle + off, beside, 0),
@@ -724,6 +771,8 @@ fn screens() -> Vec<Screen> {
             if GetMonitorInfoW(monitor, (&raw mut info).cast()).as_bool() {
                 let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y);
                 let name = String::from_utf16_lossy(&info.szDevice).trim_end_matches('\0').to_string();
+                // Only in a test: as if the display were scaled. The page has to be told with a flag for its browser.
+                let x = crate::test_switch("CUE_SCALE").map_or(x, |s| (s * 96.0) as u32);
                 list.push(Screen { name, main: info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0, all: info.monitorInfo.rcMonitor, work: info.monitorInfo.rcWork, dpi: x });
             }
         }
@@ -1144,6 +1193,10 @@ mod tests {
         let large = screen(3840, 144); // 2560 wide before the scaling
         assert_eq!((large.beside(), ends(&large, Side::Right, 400).0), (794, 100 + 1920 + 504));
         assert!(screen(1920, 144).beside() < LEAST);
+        for (s, side) in [96, 120, 144, 168].into_iter().flat_map(|dpi| [Side::Left, Side::Right].map(|side| (screen(3440, dpi), side))) {
+            let window = |w| s.lay(side, (w, 47), ROOM).0;
+            assert_eq!(window(60), window(s.beside() + 2 * SHADOW + 2), "{side:?} at {}", s.dpi);
+        }
     }
 
     #[test]
@@ -1231,22 +1284,23 @@ mod tests {
 
     #[test]
     fn the_notice_can_be_read_and_fits() {
-        for dpi in [96, 144, 192] {
-            let (w, h) = (NOTICE_SIZE.0 * dpi / 96, NOTICE_SIZE.1 * dpi / 96);
-            let mut text: Vec<u16> = NOTICE.encode_utf16().collect();
+        for (words, dpi) in [OPENING, NOT_OPEN].into_iter().flat_map(|t| [(t, 96), (t, 120), (t, 144), (t, 192)]) {
+            let ((w, h), mut text) = (notice_size(words, dpi), words.encode_utf16().collect::<Vec<u16>>());
             // SAFETY: a picture in memory, made and released here.
-            let light: Vec<(i32, i32)> = unsafe {
+            let (dark, corner, inside): (Vec<(i32, i32)>, _, _) = unsafe {
                 let screen = GetDC(None);
                 let (dc, picture) = (CreateCompatibleDC(Some(screen)), CreateCompatibleBitmap(screen, w, h));
                 let before = SelectObject(dc, picture.into());
-                draw_line(dc, RECT { left: 0, top: 0, right: w, bottom: h }, &mut text, dpi as u32);
-                let light = (0..w * h).map(|i| (i % w, i / w)).filter(|&(x, y)| GetPixel(dc, x, y).0 & 0xff > 150).collect();
+                draw_line(dc, RECT { left: 0, top: 0, right: w, bottom: h }, &mut text, dpi);
+                let dark = (0..w * h).map(|i| (i % w, i / w)).filter(|&(x, y)| GetPixel(dc, x, y).0 & 0xff < 110).collect();
+                let seen = (dark, GetPixel(dc, 0, 0).0, GetPixel(dc, 2, 2).0);
                 SelectObject(dc, before);
                 let _ = (DeleteObject(picture.into()), DeleteDC(dc), ReleaseDC(None, screen));
-                light
+                seen
             };
-            let (left, right) = (light.iter().map(|p| p.0).min().unwrap(), light.iter().map(|p| p.0).max().unwrap());
-            assert!(light.len() as i32 > w * h / 40, "only {} light pixels of {}", light.len(), w * h);
+            let (left, right) = (dark.iter().map(|p| p.0).min().unwrap(), dark.iter().map(|p| p.0).max().unwrap());
+            assert_eq!((corner, inside), (0x00cd_cccb, 0x00ff_ffff));
+            assert!(dark.len() as i32 > w * h / 40, "only {} dark pixels of {}", dark.len(), w * h);
             assert!(left > 8 && right < w - 8, "the text reaches from {left} to {right} of {w}");
         }
     }

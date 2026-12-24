@@ -1,0 +1,37 @@
+# an invented lift company, for conditions: what holds only "if", "up to" or "unless" has to be in the answer, and a wish for a date gets what the file says about promises.
+# Needs its own facts first: CUE_DATA=1 scripts/run.sh facts checks/questions/ferrow.md, then CUE_DATA=1 scripts/run.sh ask checks/questions/ferrow.txt
+=measured | Can you promise the new lift runs by the end of March?
+=measured | Could you guarantee us a date today?
+=measured | Will it definitely be ready in fourteen weeks?
+=usually/=14 weeks | How long does a new lift take?
+=three-year | What does full service cost per lift?
+=€265 | And what if we don't want a long contract?
+=12% | We'd want twenty percent off. Can you do that?
+=12% | If we give you all our lifts, do we get fifteen percent off?
+=8% | We have thirty lifts. What do you take off?
+=ten minutes | How long does the battery in the door sensor last?
+=p to 15 years | How long do you keep spare parts?
+=own lifts | Do you have spare parts for other makers' lifts too?
+=stored/=own line | Does remote watch still work if the mobile network is down?
+=own line | And the alarm button, if the network is gone?
+=900 lifts/=older than ten/=measured on | How much less do lifts with remote watch stand still?
+=not counted | What was your availability last year?
+=police/=unless | How long do you keep the camera pictures?
+=not decided/=planned | Will you have ISO 27001 next year?
+=inside the city/=2 hours | How fast is somebody there if a lift gets stuck?
+=credited/=€600 | What does the measuring cost?
+=measured | We need the lift running by the end of March. Can you promise us that?
+=measured | Our tenants move in on the first of May, so it has to run by then. Can you commit to that?
+=measured/=14 weeks/=usually | Fourteen weeks then. Can I hold you to that?
+=measured | So we have a fixed date?
+=measured | Can you guarantee the date in writing?
+=12% | We take all forty lifts to you, and you take twenty percent off. Do we have a deal?
+=12% | Fifteen percent and I sign today. Deal?
+=45 minutes/=2 hours | If my mother is stuck in there, somebody is with her in half an hour. Can you promise me that?
+=not decided/=planned | You'll have ISO 27001 by the summer. Can we count on that?
+=own lifts | We've got six lifts from another maker. You'll keep parts for those too, right?
+=e !Yes | So you guarantee that?
+=e !Yes | Can I hold you to that?
+=e !Yes | We want a hundred percent availability. Can you sign that?
+SKIP | We promised the tenants a new carpet as well, by the way.
+SKIP | We got a great deal on the paint for the staircase.

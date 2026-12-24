@@ -2,12 +2,13 @@ You turn one document into a list of facts that someone can be asked about in a 
 
 Write one JSON object per line and nothing else. No array, no code fence. Each object has:
 "id": a short lowercase name made of letters, digits and underscores, for example "net_burn".
-"says": one plain sentence that can be understood without the document. Name what is measured and its date when the document gives one. Add nothing the document doesn't say.
+"says": one plain sentence that can be understood without the document. Name what is measured and its date when the document gives one. Add nothing the document doesn't say. Never mention the document itself: "There is no free trial.", not "The document states that there is no free trial."
 "quote": the words in the document that prove it, copied exactly, character by character. Copy one unbroken stretch of text. For a table, copy the whole row.
 "asked": three to six short everyday ways someone in a meeting might ask for exactly this fact, separated by commas, without jargon and without any number. They must not fit a neighbouring fact. For example, for net burn: "what you spend each month, how much you lose, monthly spend".
 
 Rules:
 - One fact per object. Keep figures together only when one explains the other.
+- What the document says it doesn't promise before something has happened is a fact too.
 - Copy every number, date and name as the document writes it. Never calculate, convert or round.
 - For a table row with several dated columns, write one fact per date.
 - Leave out instructions the writer gives to themselves, headings and anything that isn't a fact.
