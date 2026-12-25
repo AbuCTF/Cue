@@ -17,15 +17,16 @@
 // { state: "on" }                                         Cue is back and listens
 // { state: "copied",  line }                              "Copied", or why not
 // { state: "key",     problem, busy }                     asks for the DeepInfra key
-// { state: "files",   files: [{ name, facts, dropped, cut, problem }], comparing, failed, taken, app, conflict: { question, options: [{ id, value, source }], both, at, of } }
+// { state: "files",   files: [{ name, facts, dropped, cut, charts, problem }], comparing, failed, taken, app, conflict: { question, options: [{ id, value, source }], both, at, of } }
 //                                                         failed: true if comparing them failed, or a text that says why.
 //                                                         dropped: how many facts were left out because Cue didn't find them in the file again. Only if clearly more than usual
 //                                                         cut: true if the file was too long to be read to its end
+//                                                         charts: how many charts in it weren't read, or only partly
 //                                                         both: true if they may all be right. That button sends "pick" without an id
 //                                                         at, of: which question this is, from 1, and how many there are
 //                                                         taken: shortcuts that another app has, such as ["Ctrl Alt Enter"]
 //                                                         app: the only one Cue listens to. null: everything. Left out: this Windows has no choice
-// { state: "facts",   file, facts: [{ says, place }] }    what Cue knows from one file, in the file's order. place: "page 4", or empty
+// { state: "facts",   file, facts: [{ says, place }], dropped, cut, charts }    what Cue knows from one file, in the file's order. place: "page 4", or empty
 // { state: "listen",  apps: [{ id, name, state }], chosen }  the list to choose from. state: "playing", "quiet" or "closed".
 //                                                         chosen: an id, or null for everything
 // { state: "keys",    keys: [{ does, keys, taken }] }     shortcuts. taken: true if another app has it

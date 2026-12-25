@@ -64,20 +64,24 @@ const src = (text) => (text ? ends("span", "src", text) : null);
 const several = (keys) => keys.map((k, i) => (i ? k.replace("Ctrl Alt ", "") : k)).join(", ").replace(/, ([^,]*)$/, " and $1");
 const long = (v) => v.conflict.options.some((o) => o.value.length > 12);
 
-/** How many facts, and how many were left out because Cue didn't find them in the file again. Nobody should go into a call thinking they are all there. */
-const count = ({ facts, dropped, cut }) => `${facts === 1 ? "1 fact" : `${facts} facts`}${cut ? ", not read to the end" : dropped ? `, ${dropped} left out` : ""}`;
+const many = (n, what) => `${n} ${what}${n === 1 ? "" : "s"}`;
+/** What Cue knows is missing from a file: the rest of it, facts it didn't find in the file again, and charts. */
+const gaps = ({ dropped, cut, charts }) => [cut ? "not read to the end" : dropped ? `${dropped} left out` : "", charts ? `${many(charts, "chart")} not fully read` : ""].filter(Boolean);
+/** How many facts, and what is missing. Two reasons are too long for a row, the list of facts names both. */
+const count = (f) => { const why = gaps(f); return many(f.facts, "fact") + (why.length > 1 ? ", some missing" : why[0] ? `, ${why[0]}` : ""); };
 /** The line at the bottom. It says "found" and nothing more: a file can have facts that Cue missed, and nobody can know that. What is known to be missing is named, because the row that says so may be out of sight. */
-const short = (f) => f.dropped || f.cut || (f.problem && /\.\w+$/.test(f.name)); // a row without an ending is no file: the window to choose files failed
+/** Whether something went wrong. Charts alone don't count: of a line with 365 points Cue keeps the two ends on purpose, and that is said, but not in red. */
+const short = (f) => f.cut || f.dropped || (f.problem && /\.\w+$/.test(f.name)); // a row without an ending is no file: the window to choose files failed
 const sum = (files) => {
-  const add = (what) => files.reduce((n, f) => n + (f[what] ?? 0), 0), dropped = files.reduce((n, f) => n + (f.cut ? 0 : f.dropped ?? 0), 0);
-  const some = (n, dot, what) => (n ? `${dot}${n} ${n > 1 ? "files" : "file"} ${what}` : "");
-  const why = [dropped && `, ${dropped} left out`, some(files.filter((f) => f.problem && short(f)).length, ". ", "not used"), some(files.filter((f) => f.cut && !f.problem).length, ". ", "not read to the end")].filter(Boolean);
-  return `${count({ facts: add("facts") })} found${why.length > 1 ? ", some are missing" : why[0] ?? ""}`; // the rows say which file, and why
+  const used = files.filter((f) => !f.problem), add = (what, list = used) => list.reduce((n, f) => n + (f[what] ?? 0), 0);
+  const out = files.filter((f) => f.problem && short(f)).length, cut = used.filter((f) => f.cut).length, dropped = add("dropped", used.filter((f) => !f.cut)), charts = add("charts");
+  const why = [dropped && `, ${dropped} left out`, out && `. ${many(out, "file")} not used`, cut && `. ${many(cut, "file")} not read to the end`, charts && `. ${many(charts, "chart")} not fully read`].filter(Boolean);
+  return `${many(add("facts"), "fact")} found${why.length > 1 ? ", some are missing" : why[0] ?? ""}`; // the rows say which file, and why
 };
 
 /** A file. If it has facts, pressing it shows them. */
 const row = (f) => {
-  const parts = [ends("span", "", f.name, f.dropped || f.cut ? 24 : 40), node("span", f.problem || f.dropped || f.cut ? "flag" : "", f.problem || (f.facts == null ? "Reading" : count(f)))];
+  const parts = [ends("span", "", f.name, gaps(f).length ? 24 : 40), node("span", f.problem || f.cut || f.dropped ? "flag" : "", f.problem || (f.facts == null ? "Reading" : count(f)))];
   return f.facts && !f.problem ? button("facts", f.name, "row", ...parts) : node("div", "row", ...parts);
 };
 /** For looking something up: "185000" finds "$185,000", and "creme" finds "Crème". */
@@ -115,7 +119,8 @@ const full = {
     const list = node("ul", "", ...v.facts.map((f) => node("li", "", node("span", "", f.says), f.place && node("small", "", f.place))));
     const rows = [...list.children], texts = v.facts.map((f) => plain(`${f.says} ${f.place ?? ""}`));
     const none = node("li", "none"), number = node("output", "", all), input = node("input");
-    const hint = node("p", "hint", "Cue can miss facts in a file, and then it doesn’t know them\nIf one is missing here, write it in a text file and add that");
+    const known = gaps(v).join(", ").replace(/^(\d+) left/, (_, n) => `${many(+n, "fact")} left`).replace(/^n/, "N");
+    const hint = node("p", "hint", known ? node("span", v.cut || v.dropped ? "flag" : "", known) : "Cue can miss facts in a file, and then it doesn’t know them", "\nIf a fact is missing here, write it in a text file and add that");
     none.hidden = true;
     list.append(none);
     Object.assign(list, { tabIndex: 0, ariaLabel: "Facts" }); // the arrow keys move it

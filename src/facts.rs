@@ -113,6 +113,8 @@ pub fn read_facts(reply: &str, file: &str, document: &[Part]) -> (Vec<Fact>, Vec
         }
         if quote.is_empty() || !text.contains(&quote) {
             drop("the quote isn't in the document".into(), !quote.is_empty());
+        } else if !labelled(&fact.says, &fact.quote) {
+            drop("the quote is only a number, and doesn't say of what or when".into(), false);
         } else if let Some(n) = digits(&fact.says).into_iter().find(|n| !known.contains(n)) {
             drop(format!("{n} isn't in the document"), true);
         } else if let Some(n) = unit_missing(&fact.says, parts.iter().find(|p| p.contains(&quote)).unwrap_or(&text)) {
@@ -129,6 +131,24 @@ pub fn read_facts(reply: &str, file: &str, document: &[Part]) -> (Vec<Fact>, Vec
         }
     }
     (kept, dropped)
+}
+
+/// Where the chart in a PDF loses its labels, only "461" is left, and the model guesses the year: one reading of a report said 2026, the next one 2022.
+/// A quote without any word counts only if it names each year itself, "(2025: £65.7m)", or if it is an amount and the fact has no year.
+fn labelled(says: &str, quote: &str) -> bool {
+    let years = |s: &str| digits(s).into_iter().filter(|d| is_year(d)).collect::<HashSet<_>>();
+    if quote.split(|c: char| !c.is_alphabetic()).any(|w| w.chars().count() > 1) {
+        return true;
+    }
+    // Our own lines and tables: "Q1: 37" and "2025 | 12".
+    if let Some((label, _)) = quote.split_once(['|', ':']).filter(|(l, _)| l.contains(char::is_alphabetic) || !years(l).is_empty()) {
+        return label.contains(char::is_alphabetic) || years(says).is_subset(&years(quote));
+    }
+    // "in 26" next to "22 23 24 25 26"
+    let words: Vec<&str> = says.split_whitespace().collect();
+    let short = words.windows(2).any(|w| matches!(w[0], "in" | "In" | "FY") && matches!(w[1].trim_end_matches([',', '.']).as_bytes(), [a, b] if a.is_ascii_digit() && b.is_ascii_digit()));
+    let named = years(says);
+    if named.is_empty() { !short && quote.contains(['£', '$', '€', '%']) } else { !short && named.is_subset(&years(quote)) }
 }
 
 fn about_the_file(s: &str) -> bool {
@@ -1077,6 +1097,32 @@ mod tests {
             ("The pilot runs for $5,000 weeks.", pilot), ("For thirty or more warehouses, the discount is 25%.", discount), ("We have 1,128 full-time employees.", "There were 1,128 full-time equivalent employees."),
             ("Supplier revenue was £9.0m in 13%.", "Supplier revenue was £9.0m, representing 13% of Net Revenue.")];
         wrong.iter().for_each(|(line, says)| assert!(!keeps_meaning(line, says), "{line}"));
+    }
+
+    #[test]
+    fn a_number_without_its_label_is_no_fact() {
+        for (says, quote) in [
+            ("Very high value members numbered 461 in 2026.", "461"),
+            ("Very high value members numbered 461 in 26.", "461"),
+            ("High value members numbered 22 in 26.", "22  23  24  25  26"),
+            ("Members were 2,057 in 2024.", "2,095 2,057 2,129"),
+            ("Supplier revenue was £46.8m in 2026.", "46.8"),
+            ("There were 461 members.", "461"),
+            ("Depots were 14 in 2024.", "2025 | 14"),
+        ] {
+            assert!(!labelled(says, quote), "{says}");
+        }
+        for (says, quote) in [
+            ("Net revenue was £65.7m in 2025.", "(2025: £65.7m)"),
+            ("Net revenue was £69.7m, up 6.1% from £65.7m in 2025.", "£69.7m\n 6.1%\n(2025: £65.7m)"),
+            ("Depots were 14 in 2025.", "2025 | 14"),
+            ("Depots were 14 in 2025.", "2025: 14"),
+            ("It was 37 in the first quarter of 2026.", "Q1: 37"),
+            ("A bag costs €34.", "€34"),
+            ("In England in 2011, 31.00% of men had it.", "Hypertensive | 31.00%"),
+        ] {
+            assert!(labelled(says, quote), "{says}");
+        }
     }
 
     #[test]

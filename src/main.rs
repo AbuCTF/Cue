@@ -100,7 +100,7 @@ fn main() -> Result<()> {
     match args.first().map(String::as_str) {
         Some("facts") => runtime.block_on(read_documents(&args[1..])),
         Some("text") => {
-            for part in document::read(Path::new(args.get(1).ok_or("text needs a file")?))? {
+            for part in document::read(Path::new(args.get(1).ok_or("text needs a file")?))?.0 {
                 println!("[{}]\n{}", part.place, part.text.trim_end());
             }
             Ok(())

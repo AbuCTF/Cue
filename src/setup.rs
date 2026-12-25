@@ -3,6 +3,7 @@
 use crate::facts::{Fact, can_differ, numbers, read_facts, unique, written};
 use crate::key;
 use crate::model::{Model, lasts};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -72,6 +73,8 @@ pub struct Reading {
     dropped: usize,
     /// The file was too long to be read to the end.
     cut: bool,
+    /// How many charts weren't read, or not all of their values.
+    charts: usize,
 }
 
 struct File {
@@ -80,6 +83,7 @@ struct File {
     facts: Option<Vec<Fact>>,
     dropped: usize,
     cut: bool,
+    charts: usize,
     problem: Option<String>,
 }
 
@@ -143,7 +147,7 @@ impl<F: FnMut(Value)> Setup<F> {
                         let number = round;
                         let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
                         files.retain(|f| f.name != name); // a newer copy replaces the old one
-                        files.push(File { name: name.clone(), number, facts: None, dropped: 0, cut: false, problem: None });
+                        files.push(File { name: name.clone(), number, facts: None, dropped: 0, cut: false, charts: 0, problem: None });
                         let (m, tx) = (m.clone(), self.tx.clone());
                         self.runtime.spawn(async move {
                             let facts = read_whole(&m, &path, &name).await;
@@ -154,7 +158,7 @@ impl<F: FnMut(Value)> Setup<F> {
                 }
                 Act::NotPicked(problem) => {
                     files.retain(|f| f.name != PICKING);
-                    files.push(File { name: PICKING.into(), number: 0, facts: Some(vec![]), dropped: 0, cut: false, problem: Some(problem) }); // no facts, so it is never saved
+                    files.push(File { name: PICKING.into(), number: 0, facts: Some(vec![]), dropped: 0, cut: false, charts: 0, problem: Some(problem) }); // no facts, so it is never saved
                     self.files(&files, &conflicts, answered, &check);
                 }
                 Act::Read { .. } | Act::Remove(_) => {
@@ -164,7 +168,7 @@ impl<F: FnMut(Value)> Setup<F> {
                             // Removed meanwhile, or replaced by a newer copy.
                             let Some(f) = files.iter_mut().find(|f| f.name == name && f.number == number) else { continue };
                             match facts {
-                                Ok(r) => (f.facts, f.dropped, f.cut) = (Some(r.facts), r.dropped, r.cut),
+                                Ok(r) => (f.facts, f.dropped, f.cut, f.charts) = (Some(r.facts), r.dropped, r.cut, r.charts),
                                 Err(e) => (f.facts, f.problem) = (Some(vec![]), Some(e)),
                             }
                         }
@@ -232,10 +236,11 @@ impl<F: FnMut(Value)> Setup<F> {
                 }
                 Act::Facts(name) => {
                     // A file that is being read, or that couldn't be, has none.
-                    let Some(facts) = files.iter().find(|f| f.name == name).and_then(|f| f.facts.as_ref()).filter(|f| !f.is_empty()) else { continue };
+                    let Some(file) = files.iter().find(|f| f.name == name) else { continue };
+                    let Some(facts) = file.facts.as_ref().filter(|f| !f.is_empty()) else { continue };
                     self.looking = true;
                     let list: Vec<Value> = facts.iter().map(|f| json!({ "says": f.says, "place": f.place })).collect();
-                    (self.show)(json!({ "state": "facts", "file": name, "facts": list }));
+                    (self.show)(json!({ "state": "facts", "file": name, "facts": list, "dropped": file.dropped, "cut": file.cut, "charts": file.charts }));
                 }
                 Act::Back if looked => self.files(&files, &conflicts, answered, &check),
                 Act::Back => {}
@@ -273,7 +278,7 @@ impl<F: FnMut(Value)> Setup<F> {
             return;
         }
         let all = everything(files);
-        let list: Vec<Value> = files.iter().map(|f| json!({ "name": f.name, "facts": f.facts.as_ref().map(Vec::len), "dropped": f.dropped, "cut": f.cut, "problem": f.problem })).collect();
+        let list: Vec<Value> = files.iter().map(|f| json!({ "name": f.name, "facts": f.facts.as_ref().map(Vec::len), "dropped": f.dropped, "cut": f.cut, "charts": f.charts, "problem": f.problem })).collect();
         let conflict = conflicts.first().map(|c| {
             let of: Vec<&Fact> = c.ids.iter().filter_map(|id| all.iter().find(|f| f.id == *id)).collect();
             let options: Vec<Value> = of.iter().map(|f| json!({ "id": f.id, "value": differs(f, &of), "source": f.source() })).collect();
@@ -301,14 +306,18 @@ fn everything(files: &[File]) -> Vec<Fact> {
 
 fn open_saved(path: &Path) -> Vec<File> {
     let facts: Vec<Fact> = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-    let missing: BTreeMap<String, (usize, bool)> = std::fs::read_to_string(path.with_file_name(MISSING)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let missing: BTreeMap<String, Missing> = std::fs::read_to_string(path.with_file_name(MISSING)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     let mut files: Vec<File> = vec![];
     for fact in facts {
         match files.iter_mut().find(|f| f.name == fact.file) {
             Some(f) => f.facts.get_or_insert_default().push(fact),
             None => {
-                let (dropped, cut) = missing.get(&fact.file).copied().unwrap_or_default();
-                files.push(File { name: fact.file.clone(), number: 0, facts: Some(vec![fact]), dropped, cut, problem: None });
+                let (dropped, cut, charts) = match missing.get(&fact.file) {
+                    Some(Missing::Now(d, c, n)) => (*d, *c, *n),
+                    Some(Missing::Before(d, c)) => (*d, *c, 0),
+                    None => (0, false, 0),
+                };
+                files.push(File { name: fact.file.clone(), number: 0, facts: Some(vec![fact]), dropped, cut, charts, problem: None });
             }
         }
     }
@@ -327,9 +336,17 @@ pub fn save(data: &Path, facts: &[Fact]) {
     }
 }
 
+/// Facts left out, not read to the end, charts not read. Up to v0.1.34 there was no number for the charts.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Missing {
+    Now(usize, bool, usize),
+    Before(usize, bool),
+}
+
 /// The facts are only as good as the file was read, so this has to be known after a restart too.
 fn save_missing(data: &Path, files: &[File]) {
-    let missing: BTreeMap<&str, (usize, bool)> = files.iter().filter(|f| f.dropped > 0 || f.cut).map(|f| (f.name.as_str(), (f.dropped, f.cut))).collect();
+    let missing: BTreeMap<&str, Missing> = files.iter().filter(|f| f.dropped > 0 || f.cut || f.charts > 0).map(|f| (f.name.as_str(), Missing::Now(f.dropped, f.cut, f.charts))).collect();
     let path = data.join(MISSING);
     let done = if !missing.is_empty() { std::fs::write(&path, serde_json::to_string(&missing).unwrap_or_default()) } else if path.exists() { std::fs::remove_file(&path) } else { Ok(()) };
     if let Err(e) = done {
@@ -382,7 +399,7 @@ pub async fn read_file(model: &Model, path: &Path, name: &str) -> Result<Vec<Fac
 
 /// The facts of a file, and what the person has to know about the rest.
 async fn read_whole(model: &Model, path: &Path, name: &str) -> Result<Reading, String> {
-    let parts = {
+    let (parts, charts) = {
         let path = path.to_path_buf(); // a long PDF takes a while to read
         tokio::task::spawn_blocking(move || crate::document::read(&path)).await.map_err(|_| "This file is damaged or locked")??
     };
@@ -394,8 +411,9 @@ async fn read_whole(model: &Model, path: &Path, name: &str) -> Result<Reading, S
     let lost = left_out(kept.len(), dropped.iter().filter(|d| d.lost).count());
     match kept.is_empty() {
         true if lost > 0 => Err("Couldn’t read the numbers".into()),
+        true if charts > 0 => Err("Couldn’t read the charts".into()),
         true => Err("No facts found".into()),
-        false => Ok(Reading { facts: kept, dropped: lost, cut: !whole }),
+        false => Ok(Reading { facts: kept, dropped: lost, cut: !whole, charts }),
     }
 }
 
@@ -697,7 +715,7 @@ mod tests {
         assert_eq!([(20, 0), (20, 2), (76, 3), (31, 60), (0, 6)].map(|(kept, lost)| left_out(kept, lost)), [0, 0, 0, 60, 6]);
         let row = |v: &[Value], i: usize| { let f = &v.last().unwrap()["files"][i]; (f["dropped"].as_u64().unwrap(), f["cut"].as_bool().unwrap()) };
         let (_, _, data) = run_setup("dropped", vec![]);
-        let read = |number, dropped, cut| Act::Read { name: "plan.md".into(), number, facts: Ok(Reading { facts: vec![fact("plan", "We have 141 customers.")], dropped, cut }) };
+        let read = |number, dropped, cut| Act::Read { name: "plan.md".into(), number, facts: Ok(Reading { facts: vec![fact("plan", "We have 141 customers.")], dropped, cut, charts: 0 }) };
         let (_, views) = run_in(&data, vec![add_plan(), read(1, 60, false)]);
         assert!(row(&views, 0) == (0, false) && row(&views, 1) == (60, false));
         assert_eq!(row(&run_in(&data, vec![Act::Files]).1, 1), (60, false));
@@ -708,6 +726,19 @@ mod tests {
         assert!(row(&views, 1) == (0, false) && !data.join(MISSING).exists());
         run_in(&data, vec![add_plan(), read(2, 60, true), Act::Remove("plan.md".into())]);
         assert!(!data.join(MISSING).exists());
+    }
+
+    #[test]
+    fn charts_that_were_not_read_are_still_known_after_a_restart() {
+        let (_, _, data) = run_setup("charts", vec![]);
+        let read = Act::Read { name: "plan.md".into(), number: 1, facts: Ok(Reading { facts: vec![fact("plan", "We have 141 customers.")], charts: 2, ..Default::default() }) };
+        let row = |v: &[Value]| v.last().unwrap()["files"][1].clone();
+        assert_eq!(row(&run_in(&data, vec![add_plan(), read]).1)["charts"], 2);
+        assert_eq!(row(&run_in(&data, vec![Act::Files]).1)["charts"], 2);
+        // The note of an older Cue has only two values.
+        std::fs::write(data.join(MISSING), r#"{"plan.md":[60,true]}"#).unwrap();
+        let old = row(&run_in(&data, vec![Act::Files]).1);
+        assert_eq!((&old["dropped"], &old["cut"], &old["charts"]), (&json!(60), &json!(true), &json!(0)));
     }
 
     #[test]
@@ -843,7 +874,7 @@ mod tests {
         let (_, views, _) = run_setup("facts", vec![Act::Back, Act::Facts("other.md".into()), Act::Facts("deck.md".into()), read("We have 141 customers."), Act::Back, Act::Back, Act::Facts("deck.md".into()), Act::Files]);
         let states: Vec<_> = views.iter().map(|v| v["state"].as_str().unwrap()).collect();
         assert_eq!(states, ["files", "facts", "files", "facts", "files"]); // nothing for Back without a list, for a file that isn't there, and for what was read meanwhile
-        assert_eq!(views[1], json!({ "state": "facts", "file": "deck.md", "facts": [{ "says": "We have 138 customers.", "place": "" }] }));
+        assert_eq!(views[1], json!({ "state": "facts", "file": "deck.md", "facts": [{ "says": "We have 138 customers.", "place": "" }], "dropped": 0, "cut": false, "charts": 0 }));
         assert_eq!((&views[2]["files"][0]["facts"], &views[2]["comparing"]), (&json!(2), &json!(true)));
         assert_eq!(views[3]["facts"], json!([{ "says": "We have 141 customers.", "place": "page 4" }, { "says": "It snows.", "place": "" }]));
     }
@@ -851,7 +882,7 @@ mod tests {
     #[test]
     fn a_picker_that_was_closed_shows_why_once_and_start_still_works() {
         let (facts, views, _) = run_setup("start", vec![Act::NotPicked("first".into()), Act::NotPicked("second".into()), Act::Start]);
-        let rows = json!([{ "name": "deck.md", "facts": 1, "dropped": 0, "cut": false, "problem": null }, { "name": PICKING, "facts": 0, "dropped": 0, "cut": false, "problem": "second" }]);
+        let rows = json!([{ "name": "deck.md", "facts": 1, "dropped": 0, "cut": false, "charts": 0, "problem": null }, { "name": PICKING, "facts": 0, "dropped": 0, "cut": false, "charts": 0, "problem": "second" }]);
         assert_eq!(views.last().unwrap()["files"], rows);
         assert_eq!(facts.unwrap().iter().map(|f| f.file.as_str()).collect::<Vec<_>>(), ["deck.md"]);
     }
@@ -860,7 +891,7 @@ mod tests {
     fn a_picker_that_was_closed_is_never_saved_and_is_not_enough_to_start() {
         // Removing the only file saves what is left.
         let (facts, views, data) = run_setup("saved", vec![Act::NotPicked("why".into()), Act::Remove("deck.md".into()), Act::Start]);
-        assert_eq!(views.last().unwrap()["files"], json!([{ "name": PICKING, "facts": 0, "dropped": 0, "cut": false, "problem": "why" }]));
+        assert_eq!(views.last().unwrap()["files"], json!([{ "name": PICKING, "facts": 0, "dropped": 0, "cut": false, "charts": 0, "problem": "why" }]));
         assert!(facts.is_none());
         assert_eq!(std::fs::read_to_string(data.join("facts.json")).unwrap(), "[]");
     }

@@ -1,0 +1,104 @@
+[slide 1]
+Parcels per year
+Chart: Parcels delivered, in thousands
+Bergen, 2023: 410 thousand
+Bergen, 2024: 455 thousand
+Bergen, 2025: 520 thousand
+Oslo, 2023: 380 thousand
+Oslo, 2024: 372 thousand
+Oslo, 2025: 401 thousand
+[slide 2]
+Punctuality
+Chart: Late parcels
+Late, January 2025: 7.1%
+Late, February 2025: 5.8%
+Late, March 2025: 4.3%
+[slide 3]
+Where the money comes from
+Chart: Revenue by customer, 2025
+Share, Shops: 52%
+Share, Offices: 31%
+Share, Homes & flats: 17%
+[slide 4]
+Quarters
+Chart: Revenue by quarter
+Revenue, 2025, Q3: €4.2m
+Revenue, 2025, Q4: €4.6m
+Revenue, 2026, Q1: €4.9m
+Revenue, 2026, Q2: €5.3m
+[slide 5]
+Gaps
+Chart: New vans
+Bought, 2023: 12
+Bought, 2025: 9
+Leased, 2024: 7
+Leased, 2025: 15
+[slide 6]
+Two ranges
+Chart: Price and distance
+Express, Distance in km 10: €6
+Express, Distance in km 40: €11
+Standard, Distance in km 15: €4
+Standard, Distance in km 60: €9
+[slide 7]
+Made on a Mac
+Chart: Depots
+Depots, 2024: 14
+Depots, 2025: 17
+[slide 8]
+With its own labels
+Chart: Profit
+Profit, 2023: €1.234m
+Profit, 2024: €1.51m
+Profit, 2025: €2.08m
+[slide 9]
+No names
+[slide 10]
+Two axes
+Chart: Revenue and margin
+Revenue, Revenue in millions, 2023: €4.2m
+Revenue, Revenue in millions, 2024: €4.6m
+Revenue, Revenue in millions, 2025: €5.1m
+Margin, Margin after tax, 2023: 8%
+Margin, Margin after tax, 2024: 9.5%
+Margin, Margin after tax, 2025: 11.2%
+[slide 11]
+In millions
+Chart: Investment, In euros
+Spent, 2023: €4.2 million
+Spent, 2024: €3.95 million
+Spent, 2025: €12 million
+[slide 12]
+A loss
+Chart: Result by year, €m
+Result, 2023: -€3.1m
+Result, 2024: -€0.4m
+Result, 2025: €1.8m
+[slide 13]
+Bare days
+Chart: Orders and returns
+Orders (thousands), 1 January 2025: 31 thousand
+Orders (thousands), 1 February 2025: 28 thousand
+Orders (thousands), 1 March 2025: 36 thousand
+Returns, %, 1 January 2025: 4.5%
+Returns, %, 1 February 2025: 5%
+Returns, %, 1 March 2025: 3.8%
+[slide 14]
+Fraction or percent
+[slide 15]
+Whose unit
+Chart: Revenue (£m) and staff
+Staff, 2023: 120 people
+Staff, 2024: 131 people
+Staff, 2025: 140 people
+[slide 16]
+Same label
+Chart: Orders
+Orders, Q2: 295
+Orders, Sum: 947
+[slide 17]
+Not on the chart
+Chart: Cost bridge
+Added cost, 2023: 40
+Added cost, 2024: 15
+Added cost, 2025: 9
