@@ -5,7 +5,7 @@ import { readFileSync } from "fs";
 const u = dlopen("user32.dll", {
   EnumWindows: { args: ["ptr", "i64"], returns: "bool" }, GetWindowThreadProcessId: { args: ["u64", "ptr"], returns: "u32" }, IsWindowVisible: { args: ["u64"], returns: "i32" },
   GetWindowRect: { args: ["u64", "ptr"], returns: "i32" }, GetWindowDisplayAffinity: { args: ["u64", "ptr"], returns: "i32" }, GetForegroundWindow: { args: [], returns: "u64" },
-  GetWindowTextW: { args: ["u64", "ptr", "i32"], returns: "i32" },
+  IsWindow: { args: ["u64"], returns: "i32" }, GetWindowTextW: { args: ["u64", "ptr", "i32"], returns: "i32" },
 }).symbols;
 const PORT = 9377, log = process.argv[2]!;
 const t0 = Date.now(), say = (...a: any[]) => console.log(((Date.now() - t0) / 1000).toFixed(1).padStart(5), ...a);
@@ -29,7 +29,8 @@ function look() {
     if (num[0] !== pid || !u.IsWindowVisible(h)) return true;
     const n = u.GetWindowTextW(h, ptr(name), 16);
     if (String.fromCharCode(...name.slice(0, n)) !== "Cue") return true;
-    u.GetWindowDisplayAffinity(h, ptr(num)); if (num[0] !== 17) exposedLooks++;
+    num[0] = 0; const got = u.GetWindowDisplayAffinity(h, ptr(num)), there = u.IsWindowVisible(h); // Windows drops the setting once a window is hidden, and it may have closed since the question above
+    if (got !== 1 || num[0] !== 17) { u.GetWindowRect(h, ptr(rect)); say(`-- a look without "hidden": answer ${got ? num[0] : "none"}, ${there ? "still visible" : "just hidden"}, ${rect[2]! - rect[0]!}x${rect[3]! - rect[1]!}`); if (there) exposedLooks++; }
     if (h === u.GetForegroundWindow()) front++;
     u.GetWindowRect(h, ptr(rect));
     const [w, high] = [rect[2]! - rect[0]!, rect[3]! - rect[1]!];
@@ -59,20 +60,23 @@ await say2cue("test-copied"); let ms = await until("panel", false, 2000); check(
 await openMenu(); check("the menu doesn't open", !look().menu);
 await say2cue("pause"); let d = await during(2500, "panel"); check("something new on the panel doesn't show it", d.yes === 0, `${d.no} looks`);
 await say2cue("pause");
-await say2cue("test-copied"); ms = await until("panel", true, 4000); check("it comes back by itself, 1 s after the end", ms >= 900 && ms < 2000, `after ${ms} ms`);
+await say2cue("test-copied"); ms = await until("panel", true, 4000); check("it comes back by itself, 1 s after the end", ms >= 750 && ms < 2000, `after ${ms} ms`); // Cue looks every 200 ms, and the second counts from its last look
 text = await openMenu(); check("still without the line", look().menu && !text.includes(LINE));
 
 say("-- as if the main monitor were another one, during a call");
 await say2cue("test-moved"); ms = await until("panel", false, 2000); check("the panel goes", ms >= 0, `after ${ms} ms`);
-await say2cue("pause"); d = await during(4000, "panel"); check("it stays away, also with something new on it", d.yes === 0, `${d.no} looks`); await say2cue("pause");
+await say2cue("pause"); d = await during(4000, "panel"); check("it stays away, also with something new on it", d.yes === 0, `${d.no} looks`);
 text = await openMenu(); check("the menu opens and says why", look().menu && text.includes(LINE), text);
 await pick("Show the panel"); ms = await until("panel", true, 2000); check("Show the panel brings it back", ms >= 0, `after ${ms} ms`);
 d = await during(3000, "panel"); check("and it stays", d.no === 0, `${d.yes} looks`);
-text = await openMenu(); check("the line is gone", look().menu && !text.includes(LINE) && text.includes("Hide the panel"), text);
+text = await openMenu(); check("the line is gone", look().menu && !text.includes(LINE) && text.includes("Hide the panel"), text); await say2cue("pause"); // it goes on
 
 say("-- back to the first monitor counts as another change");
 await say2cue("test-moved"); d = (await Bun.sleep(400), await during(2500, "panel")); check("the panel stays away again", d.yes === 0, `${d.no} looks`);
 await openMenu(); await pick("Show the panel"); check("and comes back", (await until("panel", true, 2000)) >= 0);
+await say2cue("test-moved"); await Bun.sleep(400); await say2cue("pause"); d = await during(2000, "panel"); check("Pause doesn't bring it back", d.yes === 0, `${d.no} looks`);
+await say2cue("pause"); ms = await until("panel", true, 2000); check("going on does, because Cue never listens unseen", ms >= 0, `after ${ms} ms`);
+await say2cue("test-moved"); await Bun.sleep(1500); await openMenu(); await pick("Show the panel"); await until("panel", true, 2000);
 
 say("-- the same without a call");
 await say2cue("files"); await Bun.sleep(1000);

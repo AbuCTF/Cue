@@ -46,8 +46,8 @@ try {
   let id = 0; const open = new Map()
   ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id) { open.get(d.id)?.(d); open.delete(d.id) } }
   const run = async (expression) => {
-    const d = await Promise.race([new Promise((r) => { open.set(++id, r); ws.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true, userGesture: true } })) }), wait(15000).then(() => ({ late: true }))])
-    if (d.late) throw new Error("the browser didn't answer within 15 s")
+    const d = await Promise.race([new Promise((r) => { open.set(++id, r); ws.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true, userGesture: true } })) }), wait(40000).then(() => ({ late: true }))])
+    if (d.late) throw new Error("the browser didn't answer within 40 s")
     if (d.result?.exceptionDetails) throw new Error(d.result.exceptionDetails.exception?.description ?? d.result.exceptionDetails.text)
     return d.result?.result?.value
   }

@@ -23,10 +23,17 @@ This is an early version. Try it in a test call before you rely on it.
 
 **If Smart App Control is on, Cue doesn't start.** Windows then blocks programs that aren't signed and that it doesn't know, with no exception for a single one. Please don't turn it off just for Cue.
 
+## What it reads
+
+- PDF, Word, PowerPoint, Excel, CSV, text and Markdown. A long file, such as a report of 30 pages, isn't read to the end yet. The files screen says so, and the parts that matter are better added as a file of their own.
+- Charts in Word and PowerPoint. The files screen says if some couldn't be read. A chart in a PDF, and anything that is only a picture, isn't read, and Cue doesn't always say so.
+- A number from Excel is taken from the cell itself, not rounded to what the cell shows. Only a long result of a calculation is shortened, by less than a thousandth.
+
 ## What to know
 
 - Cue understands English only.
 - Numbers are copied from your files. The sentence around them comes from a model and can be wrong, so look at the source.
+- A true fact can still be the wrong answer. Asked "Can someone at your data centre read our stuff?", Cue has answered with the place where the data is stored, not with the encryption. Read the line before you say it.
 - Cue can miss facts in a file. Press the file to see what it knows.
 - Cue stays out of a screen share by a setting in Windows, for which Microsoft gives no guarantee. A phone pointed at your screen sees it. Try your own meeting app first.
 - Not tried yet: Zoom, Teams and Meet themselves, two screens, and enlarged displays on a real monitor.

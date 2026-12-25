@@ -397,6 +397,20 @@ pub async fn read_file(model: &Model, path: &Path, name: &str) -> Result<Vec<Fac
     read_whole(model, path, name).await.map(|r| r.facts)
 }
 
+/// Up to so many characters a file is read with one more sentence, about its first lines. Without it, small files lost what the company does and where.
+/// Measured on 25 December 2026: with the sentence, files of up to 1,100 characters came out whole each time, and two of 9,500 about as well as before.
+/// But a deck of 17,400 lost three whole slides in 2 of 3 readings, so longer files are read as before.
+const SHORT: usize = 4_000;
+
+fn reading_prompt(text: &str) -> String {
+    let prompt = include_str!("../prompts/facts.txt");
+    if text.chars().count() > SHORT {
+        return prompt.to_string();
+    }
+    let next = "- Copy every number";
+    prompt.replacen(next, &format!("{}\n{next}", include_str!("../prompts/opening.txt").trim_end()), 1)
+}
+
 /// The facts of a file, and what the person has to know about the rest.
 async fn read_whole(model: &Model, path: &Path, name: &str) -> Result<Reading, String> {
     let (parts, charts) = {
@@ -405,7 +419,7 @@ async fn read_whole(model: &Model, path: &Path, name: &str) -> Result<Reading, S
     };
     let text = parts.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join("\n\n");
     // A reply that was cut off can end in the middle of a fact. Such a line is no JSON, so `read_facts` drops it.
-    let (reply, whole) = model.ask_long(include_str!("../prompts/facts.txt"), &format!("Document: {name}\n\n{text}"), 8000).await?;
+    let (reply, whole) = model.ask_long(&reading_prompt(&text), &format!("Document: {name}\n\n{text}"), 8000).await?;
     let (kept, dropped) = read_facts(&reply, name, &parts);
     dropped.iter().for_each(|d| eprintln!("{name}: dropped, {}: {}", d.why, d.line));
     let lost = left_out(kept.len(), dropped.iter().filter(|d| d.lost).count());
@@ -533,6 +547,16 @@ mod tests {
 
     fn fact(id: &str, says: &str) -> Fact {
         Fact { id: id.into(), says: says.into(), quote: says.into(), file: format!("{id}.md"), place: String::new(), asked: None }
+    }
+
+    #[test]
+    fn only_a_short_file_is_read_with_the_sentence_about_its_first_lines() {
+        let (long, opening) = (include_str!("../prompts/facts.txt"), include_str!("../prompts/opening.txt").trim_end());
+        let short = reading_prompt("Varden rents pumps.");
+        assert_eq!(short.replacen(&format!("{opening}\n"), "", 1), long);
+        assert!(short.len() > long.len() && short.contains(&format!("is a fact too.\n{opening}\n- Copy every number")));
+        assert_eq!(reading_prompt(&"é".repeat(SHORT)), short); // characters, not bytes
+        assert_eq!(reading_prompt(&"e".repeat(SHORT + 1)), long);
     }
 
     #[test]

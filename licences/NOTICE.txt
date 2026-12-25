@@ -4,4 +4,4 @@ Licensed by NVIDIA Corporation under the NVIDIA Open Model License
 onnxruntime.dll: Microsoft, MIT. The parts in it that others wrote: onnxruntime-ThirdPartyNotices.txt
 sherpa-onnx-c-api.dll: the sherpa-onnx project, Apache License 2.0, the build without text-to-speech. The parts in it that others wrote: sherpa-onnx-parts.txt
 WebView2Loader.dll: Microsoft, from the WebView2 SDK 1.0.3800.47, see WebView2-SDK.txt
-Built into Cue.exe: the Rust packages in rust-packages.txt, Rust's standard library, rust-standard-library.html, and the mingw-w64 runtime, mingw-w64-runtime.txt
+Built into Cue.exe: the Rust packages in rust-packages.txt and rust-packages-more.txt, Rust's standard library, rust-standard-library.html, and the mingw-w64 runtime, mingw-w64-runtime.txt and mingw-w64-winpthreads.txt
