@@ -2,6 +2,7 @@
 // It answers: are answers as quick and as right at the end as at the start, does Cue's memory grow, and was the PC busy when one was slow.
 // Everything is written as it happens (target/hour/), so a run that is cut short still reports: bun checks/hour.ts report
 import { appendFileSync, existsSync, readFileSync, utimesSync, writeFileSync } from "fs";
+import { freemem } from "os";
 
 const root = import.meta.dir + "/..", out = root + "/target/hour";
 const median = (x: number[]) => (x.length ? +[...x].sort((a, b) => a - b)[x.length >> 1].toFixed(2) : NaN);
@@ -123,6 +124,7 @@ try {
     if (existsSync(root + "/target/turn.next") && readFileSync(root + "/target/turn.next", "utf8").trim() == "meeting") { why = "a meeting is waiting"; break; }
     try { utimesSync(root + "/target/turn", new Date(), new Date()); } catch {}
     if (app.exitCode !== null) { why = "Cue closed by itself, exit " + app.exitCode; break; }
+    if (freemem() < 1.2e9) { why = `memory got short, ${(freemem() / 1e6).toFixed(0)} MB free`; break; }
     const x = questions[i], from = now(), end = await play(x.file);
     await until(() => { const a = onScreen(from); return a.length && now() - a.at(-1)!.t > 2; }, 8);
     const shown = onScreen(from).at(-1), line = shown ? [shown.line, shown.also?.line].filter(Boolean).join(" ") : "";

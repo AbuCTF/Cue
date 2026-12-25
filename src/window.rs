@@ -17,7 +17,7 @@ use windows::Win32::System::Threading::{CreateEventW, CreateMutexW, GetCurrentPr
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{FOS_ALLOWMULTISELECT, FOS_DONTADDTORECENT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, DefSubclassProc, FileOpenDialog, IFileOpenDialog, RemoveWindowSubclass, SIGDN_FILESYSPATH, SetWindowSubclass};
-use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, HSTRING, PCWSTR, w};
 
@@ -566,6 +566,20 @@ unsafe extern "system" fn on_message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
 
 pub const OPENING: &str = "Cue is opening";
 pub const NOT_OPEN: &str = "Cue couldn’t open. Wait a minute, then start it again";
+pub const NO_WRITING: &str = "Cue can’t save in its folder. Move the whole folder to Downloads"; // not Documents, which is often synced to a cloud
+pub const DISK_FULL: &str = "The disk is full. Make some room, then start Cue again";
+pub const NO_WEBVIEW: &str = "Cue needs WebView2 from Microsoft. Install it, then start Cue again";
+
+/// Before Windows 10 version 2004, asking to be left out of captures gives a weaker setting without an error, and a window can be in a share as a black box.
+pub fn can_hide() -> bool {
+    windows_version::OsVersion::current().build >= 19041
+}
+
+/// What Tauri does first of all, for a notice that comes before it: sharp letters on an enlarged display.
+pub fn before_tauri() {
+    // SAFETY: a plain call. If it fails, the notice is only blurred.
+    let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+}
 
 /// One line in the panel's place, for as long as the pages aren't there. Drawn by Windows, but shown by `Panel`, so the same rules
 /// hold: hidden from capture first, never the keyboard, clicks go through. `say` is asked again and again what it should say, and it ends with nothing.
@@ -946,7 +960,7 @@ pub fn pretend(panel: &Panel, moved: bool) {
 }
 
 fn pretended(what: &AtomicBool) -> bool {
-    cfg!(debug_assertions) && what.load(Relaxed)
+    crate::TESTING && what.load(Relaxed)
 }
 
 /// What Windows calls the monitor that shows this display. More than one if it is duplicated.
@@ -1123,7 +1137,7 @@ unsafe extern "system" fn hide_new_window(code: i32, window: WPARAM, more: LPARA
         if code == HCBT_ACTIVATE as i32 {
             let root = GetAncestor(HWND(window.0 as *mut _), GA_ROOT);
             let hidden = confirmed(|| private(root));
-            if cfg!(debug_assertions) {
+            if crate::TESTING {
                 eprintln!("file picker: {}", if hidden { "Windows confirms that it is hidden from capture" } else { "not confirmed, closing it" });
             }
             if !hidden {
@@ -1298,7 +1312,7 @@ mod tests {
 
     #[test]
     fn the_notice_can_be_read_and_fits() {
-        for (words, dpi) in [OPENING, NOT_OPEN].into_iter().flat_map(|t| [(t, 96), (t, 120), (t, 144), (t, 192)]) {
+        for (words, dpi) in [OPENING, NOT_OPEN, NO_WRITING, DISK_FULL, NO_WEBVIEW, crate::speech::MISSING, crate::speech::DAMAGED].into_iter().flat_map(|t| [(t, 96), (t, 120), (t, 144), (t, 192)]) {
             let ((w, h), mut text) = (notice_size(words, dpi), words.encode_utf16().collect::<Vec<u16>>());
             // SAFETY: a picture in memory, made and released here.
             let (dark, corner, inside): (Vec<(i32, i32)>, _, _) = unsafe {
@@ -1390,5 +1404,10 @@ mod tests {
         assert!(moved(&None, &projector, false));
         assert!(moved(&None, &None, true));
         assert!(!moved(&None, &None, false)); // never readable, and nothing has changed
+    }
+
+    #[test]
+    fn this_windows_can_hide_a_window() {
+        assert!(can_hide());
     }
 }

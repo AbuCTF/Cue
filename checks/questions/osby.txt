@@ -1,0 +1,22 @@
+=$82 | We'd need eight machines. What's one a month?
+=$74 | We have 24 floors, one machine on each, so 24 machines. What's the rent?
+=$95 | Two machines would do for us. What do they cost?
+=$82 | Exactly five machines then. Price?
+=$82 | And for twenty machines?
+=$74 | Twenty-one machines, what's each?
+=$95 | What does a machine cost?
+=$12.80 | We go through about forty bags a month. What's a bag?
+=$11.20 | We'd take a hundred bags a month. What's the price for one?
+=$14.50 | Ten bags a month is plenty. How much is a bag?
+=$12.80 | A couple of dozen, say thirty bags a month. What would a bag be?
+=$6 | We use thirty bags a month. What does the milk powder cost?
+=10% | We'd order twenty boxes of cups a year. What does a box cost?
+=$48 | How much are the cups?
+=10% | What comes off the cups if we take fifteen boxes a year?
+=$120 | We've got three machines. What's a service visit?
+=ree /=two visits | We'd have fourteen machines. Do we pay for service visits?
+=$300 | There'd be twelve people for the training. What's that?
+=97% | You said ninety-seven percent on the first visit, right?
+=410 | How many machines do you have out there?
+=4 hours | We've got sixty people here and the machine breaks at nine. How fast are you?
+=$82 | [machine_price] What's a machine a month? >> And if we took six machines, what would each cost?

@@ -62,6 +62,8 @@ cargo build --release
 
 To run it, put `WebView2Loader.dll` and the folder `models/` from a release next to the program.
 
+Without a release: `sherpa-onnx-c-api.dll` and `onnxruntime.dll` are in `sherpa-onnx-v1.13.8-win-x64-shared-MT-Release-no-tts.tar.bz2` from the [sherpa-onnx releases](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v1.13.8). Take the one with `no-tts`: the others contain espeak-ng, which is under the GPL.
+
 ## License
 
 MIT. The typeface is Source Serif 4, under the SIL Open Font License. The speech model has its own license from NVIDIA.

@@ -1,0 +1,14 @@
+=15% | We have two hundred employees in twelve branches. What would we pay per employee?
+=15% | Three hundred people at nine branches. What's the licence?
+=15% !yet !not | Six branches now and five more next year, eleven in all. What comes off?
+=15% !yet !not | We've got five shops in Lyon and four in Lille, so nine branches. Anything off?
+=15% | Exactly eight branches. What comes off?
+=15% !Yes | Five branches. Do we get something off?
+=€6 !15% | A hundred and twenty employees in three branches. What's the licence per employee?
+=€700 !15% | We have twelve branches. What does setting up cost?
+=€340 !15% | We'd take ten terminals for our ten shops. What's a terminal?
+=10% !yet !not | Fourteen terminals in spring and sixteen in autumn, thirty in all. What comes off the terminals?
+=100 !Yes !No, | We're eighty employees now and forty more in summer, a hundred and twenty. Is the training free?
+=60 days !Yes !No, !enough !already | We'd tell you forty days before the end. Is that enough?
+=12 months !Yes !No, | Can we sign for six months?
+=4 hours | How fast does support answer?

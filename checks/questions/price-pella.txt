@@ -1,0 +1,10 @@
+=€0.90 | We'd need three hundred flyers. What's one?
+=€0.60 | Say we order eight hundred flyers. What do you charge per flyer?
+=€0.35 | We print five thousand flyers a month. What would each one be?
+=€3.10 | We need a hundred and fifty menus. What does one cost?
+=€4.20 | Forty menus, please. What's the price for one?
+=€70 | We're opening twelve shops and each needs a sign. What does a sign cost?
+=€85 | Just three signs for now. What are they each?
+=€9 | We'd leave about thirty boxes with you. What does a box cost?
+=€12 | Five boxes to store. How much is that per box?
+=€0.60 | We order fifteen hundred flyers at a time. What's the price?

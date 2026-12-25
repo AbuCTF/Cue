@@ -1,0 +1,5 @@
+=15% | We run twelve warehouses. What discount do we get?
+=25% | We have forty warehouses. What do you take off?
+NONE/=$1,900/=ten or more !get 15% !gives 15% !receive | We've got eight warehouses. What do you take off for that?
+=$1,900 | We have one warehouse. What does the plan cost?
+=15% | Fifteen sites. Is there anything off?

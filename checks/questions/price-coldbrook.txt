@@ -1,0 +1,6 @@
+=€41 | We'd ship about eighty pallets a week. What would each one cost us?
+=€36 | We're at three hundred pallets a week. What's the price?
+=€41 | Sixty pallets every week, what do you charge for one?
+=€46 | We ship five pallets a week. What does one cost?
+=€46 | What does a pallet cost?
+=€36 | Two hundred and fifty a week. Price per pallet?

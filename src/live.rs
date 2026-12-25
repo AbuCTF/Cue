@@ -366,7 +366,7 @@ impl<F: FnMut(Value), E: Ears> Live<F, E> {
 
     fn show_reply(&mut self, id: u64, turn: u32, said: &str, reply: Result<String, String>) {
         let reply = match reply {
-            Ok(r) => self.sheet.read(&r),
+            Ok(r) => self.sheet.read_for(said, self.asked.iter().rev().find(|a| a.turn != turn).map_or("", |a| &a.said), &r),
             Err(e) if e == NO_CONNECTION => {
                 self.put(Screen::Other, json!({ "state": "offline" }));
                 return self.again(said);
@@ -524,6 +524,12 @@ fn earlier(asked: &[Asked], since: &str) -> String {
 
 /// The message for a line of a question set: "[arr] What's your revenue? >> Okay. >> And the year before?" is a question that got an answer
 /// from this fact, a remark, and what they say now. "[-]" had no answer in the files.
+pub fn read_asked(sheet: &Sheet, line: &str, reply: &str) -> Reply {
+    let (before, said) = line.rsplit_once(" >> ").unwrap_or(("", line));
+    let last = before.split(" >> ").flat_map(|p| p.split('[')).filter_map(|p| p.split_once(']')).last().map_or("", |(_, q)| q.trim());
+    sheet.read_for(said, last, reply)
+}
+
 pub fn as_asked(line: &str) -> String {
     let (before, said) = line.rsplit_once(" >> ").unwrap_or(("", line));
     let (mut asked, mut later): (Vec<Asked>, Vec<&str>) = (vec![], vec![]);

@@ -1,0 +1,22 @@
+=€34 | We'd want twenty-five city bikes. What's one a month?
+=€39 | Eight city bikes to start with. How much is each?
+=€34 | Twenty city bikes on the dot. What do we pay per bike?
+=€39 | Nineteen city bikes. Price per bike?
+=€79 | We're thinking about sixteen e-bikes. What's the monthly price?
+=€89 | Three e-bikes, please. How much?
+=€145 | And thirty cargo bikes, what's one of those?
+=€32 | You'd check forty bikes on one day. What's a check-up then?
+=€45 | What's a check-up for a single bike?
+=€18 | We have two hundred bikes. What does a flat tyre cost?
+=€150/=5 days | One of our fifty bikes was stolen. What do we pay?
+=7% | We need a hundred and twenty city bikes. What comes off?
+=7% | A hundred and fifty e-bikes. What would we pay for each?
+=12% | We're a school. Is there anything off?
+=€22 | Fifteen helmets as well. What's a helmet?
+=€28 | Four helmets. What are they each?
+=5,300 | How many bikes do you have out there?
+=1.4 days | With thirty-one mechanics, how long does a repair take?
+=7 to 19/=7 and 19 | Can we call you at eight in the evening?
+=€34 | [city_bike_price] What's a city bike? >> And what would that be for thirty city bikes?
+=€79 | We have 20 people and want 20 e-bikes. What's each one?
+=€89 | In 2027 we want e-bikes. What's one a month?

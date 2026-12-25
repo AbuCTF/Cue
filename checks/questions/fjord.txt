@@ -1,0 +1,16 @@
+=£9 | We need sixty lamps. What's a lamp a day?
+=£7 | Two hundred lamps for the big stage. What would each cost?
+=£12 | Ten lamps are enough for us. What's one?
+=£9 | Exactly forty lamps. Price per lamp?
+=£9 | A hundred and fifty lamps, on the dot. What's each a day?
+=£12 | What does a lamp cost?
+=£55 | One technician for five hours. What's the rate?
+=20% | We'd take six smoke machines. What's one a day?
+=£35 | A single smoke machine, what's that?
+=20% | Five smoke machines. What comes off?
+=£60 | We have eighty lamps. What if one breaks?
+=£2 | Our hall is fifty kilometres away. What's the transport?
+=340 | How many events did you do last year?
+=6 days | We've got 200 guests. How early do we have to order?
+=2,600 | Do you have enough for two hundred lamps?
+=£9 | [lamp_price] What's a lamp a day? >> And if we took seventy of those?

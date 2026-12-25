@@ -37,10 +37,14 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut,
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-/// The folder with models/ and data/: next to the program, or the project while developing.
+/// The folder with models/ and data/: the program's own. While developing it's the project, further up.
 fn home() -> PathBuf {
     let here = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_default();
-    here.ancestors().find(|p| p.join("models").is_dir()).map_or(here.clone(), Path::to_path_buf)
+    if TESTING { further_up(&here) } else { here }
+}
+
+fn further_up(here: &Path) -> PathBuf {
+    here.ancestors().find(|p| p.join("models").is_dir()).unwrap_or(here).to_path_buf()
 }
 
 /// The key, the facts and the browser's own files. Nothing is kept anywhere else.
@@ -60,8 +64,11 @@ fn data() -> PathBuf {
 /// CUE_SCALE=1.25 places everything as if the displays were scaled to 125%, for checks/place.sh.
 /// CUE_SHOWN turns privacy off, to prove that the capture check can see the panel at all.
 pub fn test_switch(name: &str) -> Option<f32> {
-    if cfg!(debug_assertions) { std::env::var(name).ok()?.parse().ok() } else { None }
+    if TESTING { std::env::var(name).ok()?.parse().ok() } else { None }
 }
+
+/// Off in Cue.exe. release.sh and pack.sh look into the finished program, where the names of the switches are only there if this is on.
+pub const TESTING: bool = cfg!(any(debug_assertions, feature = "check"));
 
 /// Never the real clipboard in a test, because what the person copied last is on it.
 fn to_clipboard(text: &str) -> bool {
@@ -161,7 +168,7 @@ async fn ask(args: &[String]) -> Result<()> {
                 continue;
             }
         };
-        let (got, line, fact) = match sheet.read(&reply) {
+        let (got, line, fact) = match live::read_asked(&sheet, &said, &reply) {
             facts::Reply::Skip => ("SKIP".to_string(), String::new(), String::new()),
             facts::Reply::None { line } => ("NONE".into(), line, String::new()),
             // "cash+burn" if two things were asked, "arr_2025&arr_2026" for a change
@@ -252,7 +259,7 @@ fn act(app: AppHandle, shared: tauri::State<Arc<Shared>>, name: &str, value: Str
             });
             Ok(())
         }
-        "test-add" if cfg!(debug_assertions) => acts.send(Act::Add(value.split('|').map(PathBuf::from).collect())),
+        "test-add" if TESTING => acts.send(Act::Add(value.split('|').map(PathBuf::from).collect())),
         _ => Ok(()),
     };
 }
@@ -412,7 +419,7 @@ impl Shared {
         } else if let Some(keys) = view.get_mut("keys").and_then(Value::as_array_mut) {
             keys.iter_mut().for_each(|k| k["taken"] = taken.iter().any(|t| k["keys"] == *t).into());
         }
-        if cfg!(debug_assertions) {
+        if TESTING {
             // The names of the apps on this PC and what is in the files are nobody's business, also not in a test's log.
             let text = if list || state == "facts" { format!(r#"{{"state":"{state}"}}"#) } else { view.to_string() };
             eprintln!("{:7.2}  {text}", self.begun.elapsed().as_secs_f32());
@@ -654,14 +661,14 @@ fn menu(app: AppHandle, shared: tauri::State<Arc<Shared>>, what: &str) {
         "copy" => drop(shared.soon.send(Soon::Copy(Instant::now(), to_clipboard))),
         "screen" => drop(std::fs::write(data().join("screen"), shared.panel.next_screen())),
         "quit" => app.exit(0),
-        "test-open" if cfg!(debug_assertions) => shared.open_menu(&app, 1000, 1000), // as a click on the icon would
-        "test-more" if cfg!(debug_assertions) => drop(shared.events.send(Event::More)),
-        "test-left" | "test-right" if cfg!(debug_assertions) => shared.shift(&app, |s| s.next(what == "test-right")),
-        "test-below" if cfg!(debug_assertions) => shared.shift(&app, |_| Side::Below), // for a screen that has room beside the bar
-        "test-up" | "test-down" if cfg!(debug_assertions) => shared.turn(&app, what == "test-up"),
-        "test-back" if cfg!(debug_assertions) => drop(shared.events.send(Event::Back)),
-        "test-woke" if cfg!(debug_assertions) => window::pretend_woke(&shared.panel),
-        "test-copied" | "test-moved" if cfg!(debug_assertions) => window::pretend(&shared.panel, what == "test-moved"),
+        "test-open" if TESTING => shared.open_menu(&app, 1000, 1000), // as a click on the icon would
+        "test-more" if TESTING => drop(shared.events.send(Event::More)),
+        "test-left" | "test-right" if TESTING => shared.shift(&app, |s| s.next(what == "test-right")),
+        "test-below" if TESTING => shared.shift(&app, |_| Side::Below), // for a screen that has room beside the bar
+        "test-up" | "test-down" if TESTING => shared.turn(&app, what == "test-up"),
+        "test-back" if TESTING => drop(shared.events.send(Event::Back)),
+        "test-woke" if TESTING => window::pretend_woke(&shared.panel),
+        "test-copied" | "test-moved" if TESTING => window::pretend(&shared.panel, what == "test-moved"),
         _ => {}
     }
 }
@@ -669,6 +676,27 @@ fn menu(app: AppHandle, shared: tauri::State<Arc<Shared>>, what: &str) {
 #[tauri::command]
 fn menu_ready(shared: tauri::State<Arc<Shared>>, h: i32) {
     shared.menu.open(h);
+}
+
+/// How long the reason stays when Cue can't open at all.
+const SAY_WHY: Duration = Duration::from_secs(15);
+
+/// What has to be put right before Cue can open, for example on a PC where it has just been unpacked. Looked at first, because trying again never helps there.
+fn trouble() -> Option<&'static str> {
+    speech::trouble(&home().join("models/speech"))
+        .or_else(|| no_saving(try_to_save(&data())))
+        .or_else(|| tauri::webview_version().is_err().then_some(window::NO_WEBVIEW))
+}
+
+fn try_to_save(folder: &Path) -> std::io::Result<()> {
+    let file = folder.join("try");
+    let done = std::fs::create_dir_all(folder).and_then(|()| std::fs::write(&file, "Cue"));
+    let _ = std::fs::remove_file(&file);
+    done
+}
+
+fn no_saving(tried: std::io::Result<()>) -> Option<&'static str> {
+    tried.err().map(|e| if e.kind() == std::io::ErrorKind::StorageFull { window::DISK_FULL } else { window::NO_WRITING })
 }
 
 /// How long the last run may take to close before Cue gives up. It has been seen to take 50 seconds.
@@ -782,6 +810,17 @@ fn panel(only: Option<apps::App>, runtime: tokio::runtime::Runtime) -> Result<()
             return Ok(());
         }
     };
+    if !window::can_hide() {
+        eprintln!("Cue needs Windows 10 version 2004 or newer. An older one can't keep it out of a screen share, so it shows nothing");
+        return Ok(());
+    }
+    if let Some(line) = trouble() {
+        eprintln!("Cue can't open: {line}");
+        window::before_tauri();
+        let since = Instant::now();
+        window::notice(std::fs::read_to_string(data().join("screen")).unwrap_or_default(), || (since.elapsed() < SAY_WHY).then_some(line));
+        std::process::exit(1);
+    }
     let (opening, begun) = (window::Opening::now(), Instant::now());
     let (acts, acted) = mpsc::channel::<Act>();
     let (tx, rx) = mpsc::channel::<Event>();
@@ -1017,4 +1056,17 @@ fn panel(only: Option<apps::App>, runtime: tokio::runtime::Runtime) -> Result<()
         .run(tauri::generate_context!())?;
     drop(runtime);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_disk_and_a_closed_folder_are_told_apart() {
+        let error = |code| Err(std::io::Error::from_raw_os_error(code)); // as Windows numbers them
+        assert_eq!([112, 39, 5].map(|code| no_saving(error(code))), [Some(window::DISK_FULL), Some(window::DISK_FULL), Some(window::NO_WRITING)]);
+        assert_eq!(no_saving(try_to_save(&std::env::temp_dir().join(format!("cue-save-test-{}", std::process::id())))), None);
+        let _ = std::fs::remove_dir(std::env::temp_dir().join(format!("cue-save-test-{}", std::process::id())));
+    }
 }

@@ -5,6 +5,9 @@ use crate::document::Part;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+mod cases;
+mod tiers;
+
 const MONTHS: [&str; 24] = [
     "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
     "Jan", "Feb", "Mar", "Apr", "Jun", "Jul", "Aug", "Sept", "Sep", "Oct", "Nov", "Dec",
@@ -104,6 +107,10 @@ pub fn read_facts(reply: &str, file: &str, document: &[Part]) -> (Vec<Fact>, Vec
             continue;
         };
         let quote = plain(&fact.quote);
+        // "The document states that there is no trial" is about the file. The panel speaks for the company, so the sentence itself is the fact.
+        if about_the_file(&fact.says) && !about_the_file(&fact.quote) {
+            fact.says = fact.quote.trim().trim_start_matches(['-', '*', '•', '#', ' ']).replace("**", "");
+        }
         if quote.is_empty() || !text.contains(&quote) {
             drop("the quote isn't in the document".into(), !quote.is_empty());
         } else if let Some(n) = digits(&fact.says).into_iter().find(|n| !known.contains(n)) {
@@ -122,6 +129,11 @@ pub fn read_facts(reply: &str, file: &str, document: &[Part]) -> (Vec<Fact>, Vec
         }
     }
     (kept, dropped)
+}
+
+fn about_the_file(s: &str) -> bool {
+    let words = plain(s);
+    ["the document", "this document", "the file", "this file", "the text", "the subject", "the note"].iter().any(|w| ends_or_holds(&words, w))
 }
 
 /// A year that the fact has and its quote doesn't, if it stands neither on that page, nor on the one before, nor on the first one with the title.
@@ -450,13 +462,16 @@ fn keeps_rate(line: &str, says: &str) -> bool {
         })
 }
 
-/// "30 minutes" keeps its minutes, also as "30-minute". The model sometimes thinks they are in the placeholder.
+/// "30 minutes" keeps its minutes, also as "30-minute". The model sometimes thinks they are in the placeholder. "2 working days" are more than 2 days.
 fn keeps_unit(line: &str, says: &str) -> bool {
     let unit = |s: &str, z: usize| {
-        let word: String = s[z..].trim_start_matches([' ', '-']).chars().take_while(|c| c.is_alphabetic()).collect::<String>().to_lowercase();
-        ["second", "minute", "hour", "day", "night", "week", "month", "quarter", "year"].into_iter().find(|u| word.strip_prefix(u).is_some_and(|r| r.is_empty() || r == "s"))
+        let next = |s: &str| s.trim_start_matches([' ', '-']).chars().take_while(|c| c.is_alphabetic()).collect::<String>();
+        let first = next(&s[z..]);
+        let working = matches!(first.to_lowercase().as_str(), "working" | "business");
+        let word = if working { next(&s[z..].trim_start_matches([' ', '-'])[first.len()..]) } else { first }.to_lowercase();
+        ["second", "minute", "hour", "day", "night", "week", "month", "quarter", "year"].into_iter().find(|u| word.strip_prefix(u).is_some_and(|r| r.is_empty() || r == "s")).map(|u| (u, working))
     };
-    let known: Vec<(&str, Option<&str>)> = written(says).into_iter().map(|(a, z)| (&says[a..z], unit(says, z))).collect();
+    let known: Vec<(&str, Option<(&str, bool)>)> = written(says).into_iter().map(|(a, z)| (&says[a..z], unit(says, z))).collect();
     written(line).into_iter().all(|(a, z)| {
         let mut same = known.iter().filter(|k| k.0.eq_ignore_ascii_case(&line[a..z])).peekable();
         same.peek().is_none() || same.any(|k| k.1.is_none() || k.1 == unit(line, z))
@@ -532,6 +547,18 @@ fn keeps_condition(line: &str, says: &str) -> bool {
     let (shown, own) = (plain(line), plain(says));
     let own = own.strip_prefix(" if ").unwrap_or(&own);
     MARKS.iter().map(|m| format!(" {m} ")).all(|m| !own.contains(&m) || shown.contains(&m))
+}
+
+/// Whether a limit is reached is not for the model to say. "From ten sites on, so not yet" once stood there for seventeen sites, and "yes" can be as false.
+/// The fact's own sentence names the limit and leaves the rest to them. This holds for every limit: a discount, a minimum order, a notice period.
+fn keeps_limit(line: &str, says: &str) -> bool {
+    const LIMITS: [&str; 24] = ["at least", "at most", "or more", "or fewer", "or less", "or over", "or above", "and up", "and above", "and more", "more than", "less than", "fewer than", "over", "above", "under", "below", "up to", "from", "minimum", "maximum", "start at", "starts at", "within"];
+    const VERDICTS: [&str; 32] = ["yes", "no", "not", "cannot", "yet", "so", "enough", "qualify", "qualifies", "already", "still", "too", "need", "needs", "only", "short", "reach", "reached", "eligible", "start", "starts", "over", "above", "under", "below", "past", "until", "once", "sure", "right", "correct", "unfortunately"];
+    let plain = |s: &str| format!(" {} ", s.to_lowercase().replace('’', "'").replace("n't", " not").split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "));
+    let (shown, own) = (plain(line), plain(says));
+    let marks = own.replace(" over the ", " in the "); // "over the last twelve months" is no limit
+    let limit = !digits(says).is_empty() && LIMITS.iter().any(|m| marks.contains(&format!(" {m} ")));
+    !limit || VERDICTS.iter().map(|v| format!(" {v} ")).all(|v| own.contains(&v) || !shown.contains(&v))
 }
 
 /// "You get a service credit" says too little if the fact has "a 10% service credit", and so does "a flat fee" for "a flat fee of $5,000".
@@ -780,7 +807,7 @@ impl Sheet {
         let says = &ids.iter().map(|i| Some(self.facts.get(*i)?.says.as_str())).collect::<Option<Vec<_>>>()?.join(" ");
         let slots = written(says);
         let names: Vec<String> = digits(&slots.iter().rev().fold(says.clone(), |s, &(a, z)| format!("{} {}", &s[..a], &s[z..])));
-        (digits(&typed).iter().all(|n| names.contains(n)) && faithful(&shown, says) && (ids.len() > 1 || keeps_condition(&shown, says) && keeps_figure(&shown, says)) && promises(&shown).iter().all(|p| promises(says).contains(p))).then_some(shown)
+        (self.is_speech(&shown) && digits(&typed).iter().all(|n| names.contains(n)) && faithful(&shown, says) && keeps_limit(&shown, says) && (ids.len() > 1 || keeps_condition(&shown, says) && keeps_figure(&shown, says)) && promises(&shown).iter().all(|p| promises(says).contains(p))).then_some(shown)
     }
 
     /// Turns the model's reply into something safe to show.
@@ -815,6 +842,57 @@ impl Sheet {
         }
         let fact = main.id.split('&').filter_map(|i| Some(self.facts.get(i)?.says.as_str())).collect::<Vec<_>>().join(" ");
         Reply::Answer { id: main.id, line: main.line, source: main.source, fact, also }
+    }
+
+    /// Something to say, and nothing from the format: no NONE or SKIP, no id, no rest of a placeholder. The model once wrote an id and then "NONE" as its line.
+    fn is_speech(&self, line: &str) -> bool {
+        let bare = line.trim_matches(|c: char| !c.is_alphanumeric());
+        !line.contains(['{', '}', '[', ']', '|', '`'])
+            && !line.split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "NONE" | "SKIP"))
+            && !matches!(bare.to_lowercase().as_str(), "" | "none" | "skip" | "n/a")
+            && !self.facts.keys().any(|id| bare == id || id.contains('_') && line.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == id))
+    }
+
+    /// `read`, and then the quantity they named is held against the prices. `before` is what they asked just before, for "And what would that cost us?".
+    pub fn read_for(&self, said: &str, before: &str, reply: &str) -> Reply {
+        let asked = said;
+        let said = tiers::meant(said, before);
+        let all: Vec<&Fact> = self.facts.values().collect();
+        let own = |f: &Fact| Also { id: f.id.clone(), line: f.says.clone(), source: f.source() };
+        let (id, line, source, fact, also) = match self.read(reply) {
+            Reply::Answer { id, line, source, fact, also } => (id, line, source, fact, also),
+            Reply::None { line } => {
+                // "What comes off for forty?" is settled if one discount in the files is for forty.
+                let Some(f) = tiers::asks_discount(said).then(|| tiers::discount(said, None, &all)).flatten() else { return Reply::None { line } };
+                return Reply::Answer { id: f.id.clone(), line: f.says.clone(), source: f.source(), fact: f.says.clone(), also: None };
+            }
+            Reply::Skip => return Reply::Skip,
+        };
+        let settle = |a: Also| match self.facts.get(&a.id).map(|f| tiers::fit(said, f, &a.line, &all)) {
+            Some(tiers::Fit::Rather(right)) => right.into_iter().map(own).collect(),
+            Some(tiers::Fit::Beside(one)) => vec![a, own(one)],
+            _ => vec![a],
+        };
+        let was = id.clone();
+        let mut parts = settle(Also { id, line, source });
+        parts.extend(also.into_iter().flat_map(settle));
+        // The list price alone is too much if their number earns a discount.
+        if let [only] = &parts[..] && let Some(f) = self.facts.get(&only.id).and_then(|f| tiers::discount(said, Some(f), &all)) {
+            parts.push(own(f));
+        }
+        // Two facts can differ only by the case they hold for. The line says which case it is. Whether they named theirs can't be told from the words
+        // ("on a Saturday", "month by month"), so the other case is never added here.
+        for p in &mut parts {
+            if let Some(f) = self.facts.get(&p.id).filter(|f| cases::half(asked, f, &p.line, &all)) {
+                p.line = f.says.clone();
+            }
+        }
+        let mut seen = HashSet::new();
+        parts.retain(|p| seen.insert(p.id.clone()));
+        let mut parts = parts.into_iter();
+        let Some(main) = parts.next() else { return Reply::Skip }; // never empty
+        let fact = if main.id == was { fact } else { self.facts.get(&main.id).map(|f| f.says.clone()).unwrap_or_default() };
+        Reply::Answer { id: main.id, line: main.line, source: main.source, fact, also: parts.next() }
     }
 
     /// One fact with its line, or two that give the same figure at two dates, the earlier one first.
@@ -923,6 +1001,7 @@ mod tests {
             fact("tests", "They carry out more than 65,000 tests per year."),
             fact("change", "Working capital changed by £(2.5)m."),
             fact("team", "We are 21 people."),
+            fact("reply", "Questions are answered within 2 working days."),
         ]);
         assert!(s.text.contains("{members.1=461k} in") && s.text.contains("{tests.1=more than 65,000} tests"), "{}", s.text);
         for (reply, want) in [
@@ -937,6 +1016,9 @@ mod tests {
             ("tests\n{tests.1} tests per year.", "More than 65,000 tests per year."),
             ("change\nIt changed by {change.1}.", "It changed by £(2.5)m."),
             // The model adds something that isn't in the fact, so the fact itself is shown.
+            ("reply\nWe answer within {reply.1}.", "Questions are answered within 2 working days."),
+            ("reply\nWe answer within {reply.1} days.", "Questions are answered within 2 working days."),
+            ("reply\nWe answer within {reply.1} business days.", "We answer within 2 business days."),
             ("team\nWe are {team.1}k people.", "We are 21 people."),
             ("team\nWe are {team.1} million people.", "We are 21 people."),
             ("team\nWe are over {team.1} people.", "We are 21 people."),
@@ -998,6 +1080,72 @@ mod tests {
     }
 
     #[test]
+    fn a_fact_never_talks_about_the_file() {
+        let doc = [Part { place: String::new(), text: "- No **free** trial.\nThe document fee is $20.".into() }];
+        let reply = r#"{"id":"trial","says":"The document states that there is no free trial.","quote":"- No **free** trial."}
+{"id":"fee","says":"The document fee is $20.","quote":"The document fee is $20."}"#;
+        let (kept, _) = read_facts(reply, "a.txt", &doc);
+        assert_eq!(kept.iter().map(|f| f.says.as_str()).collect::<Vec<_>>(), ["No free trial.", "The document fee is $20."]);
+    }
+
+    #[test]
+    fn nothing_of_the_format_is_ever_shown() {
+        let s = Sheet::new(vec![fact("runway", "Runway is 21 months."), fact("net_burn", "Net burn is $185,000 per month.")]);
+        for bad in ["NONE", "none", "None.", "\"NONE\"", "SKIP", "Skip.", "runway", "net_burn", "See net_burn.", "[runway] It is fine.", "Runway is {runway.1", "Runway is runway.1}", "NONE, runway is fine.", "{runway.9}", "`NONE`", "|", "-"] {
+            match s.read(&format!("runway\n{bad}")) {
+                Reply::Answer { line, .. } => assert_eq!(line, "Runway is 21 months.", "{bad}"),
+                r => panic!("{bad}: {r:?}"),
+            }
+            match s.read(&format!("runway\nRunway is {{runway.1}} months.\nnet_burn\n{bad}")) {
+                Reply::Answer { line, also: Some(b), .. } => assert_eq!((line.as_str(), b.line.as_str()), ("Runway is 21 months.", "Net burn is $185,000 per month."), "{bad}"),
+                r => panic!("{bad}: {r:?}"),
+            }
+            for p in s.read_points(&format!("runway | {bad}\nnet_burn | {bad}")) {
+                assert!(["Runway is 21 months.", "Net burn is $185,000 per month."].contains(&p.text.as_str()), "{bad}: {}", p.text);
+            }
+            for r in [format!("NONE\n{bad}"), bad.to_string()] {
+                match s.read(&r) {
+                    Reply::None { line } => assert_eq!(line, "I'll check that and get back to you.", "{r}"),
+                    Reply::Answer { line, .. } => assert!(["Runway is 21 months.", "Net burn is $185,000 per month."].contains(&line.as_str()), "{r}: {line}"),
+                    Reply::Skip => {}
+                }
+            }
+        }
+        assert!(s.is_speech("None of it is spent yet.") && s.is_speech("Runway is 21 months."));
+    }
+
+    #[test]
+    fn no_line_judges_whether_a_limit_is_reached() {
+        for (says, line) in [
+            ("Contracts for ten or more sites get 5% off.", "5% off from ten sites, so not yet."),
+            ("Contracts for ten or more sites get 5% off.", "That starts at ten sites."),
+            ("Contracts for ten or more sites get 5% off.", "Yes, you get 5% off."),
+            ("Contracts for ten or more sites get 5% off.", "You'd need ten sites for the 5%."),
+            ("Clients who order more than 500 pages get 8% back.", "That isn’t enough for the 8%."),
+            ("The minimum order is 20 boxes.", "No, that's below 20 boxes."),
+            ("Cancelling takes a notice of at least 60 days.", "You're already past the 60 days."),
+            ("Delivery is free from 30 crates on.", "Free, you're over 30 crates."),
+            ("Urgent issues are answered within 4 hours.", "Yes, within 4 hours."),
+        ] {
+            assert!(!keeps_limit(line, says), "{line}");
+        }
+        for (says, line) in [
+            ("Contracts for ten or more sites get 5% off.", "5% off for ten or more sites."),
+            ("Renting at least four smoke machines takes 20% off.", "20% off from four machines."),
+            ("Over 20 machines it is $74, but not for the first month.", "It's $74 over 20 machines, not for the first month."),
+            ("Churn was 6.5% in 2025.", "No, it was 6.5%."),
+            ("Logo churn over the last twelve months was 6.5%.", "No, logo churn was 6.5%."),
+        ] {
+            assert!(keeps_limit(line, says), "{line}");
+        }
+        let s = Sheet::new(vec![fact("off", "Contracts for ten or more sites get 5% off.")]);
+        match s.read_for("Four sites now and thirteen more, so seventeen. What comes off?", "", "off\n{off.1} from ten sites, so not yet.") {
+            Reply::Answer { line, .. } => assert_eq!(line, "Contracts for ten or more sites get 5% off."),
+            r => panic!("{r:?}"),
+        }
+    }
+
+    #[test]
     fn an_answer_names_the_figure_of_what_it_names() {
         let credit = "Below the commitment, customers get a 10% service credit for each full hour of downtime, capped at 50% of the monthly fee.";
         assert!(!keeps_figure("You get a service credit for each full hour down.", credit));
@@ -1006,6 +1154,17 @@ mod tests {
         assert!(!keeps_figure("A pilot is one warehouse for eight weeks at a flat fee.", pilot) && keeps_figure("The pilot covers one warehouse for eight weeks.", pilot));
         assert!(keeps_figure("Fenwick Ventures led the last round.", "The most recent round was a $7 million Series A in March 2025 led by Fenwick Ventures."));
         assert!(keeps_figure("Yes, that is included.", "Support is included and answered within 30 minutes."));
+    }
+
+    #[test]
+    fn an_answer_names_its_case_and_never_adds_the_other() {
+        let s = Sheet::new(vec![
+            fact("organic_belgium", "The share of organic food in Belgium was 44% last year."),
+            fact("organic_netherlands", "The share of organic food in the Netherlands was 71% last year."),
+        ]);
+        let ask = |said: &str| match s.read_for(said, "", "organic_belgium\nIt was {organic_belgium.1} last year.") { Reply::Answer { line, also, .. } => (line, also.map(|a| a.line)), _ => Default::default() };
+        assert_eq!(ask("How much of it is organic?"), ("The share of organic food in Belgium was 44% last year.".into(), None));
+        assert_eq!(ask("How much of it is organic in Belgium?"), ("It was 44% last year.".into(), None));
     }
 
     #[test]
@@ -1033,7 +1192,7 @@ mod tests {
         for l in std::fs::read_to_string(std::env::var("CUE_SAID").unwrap()).unwrap().lines() {
             let mut of = l.split('\t');
             let (n, says, line) = (of.next().unwrap(), of.next().unwrap(), of.next().unwrap());
-            let kind = if !keeps_change(line, says) { "change" } else if !keeps_meaning(line, says) { "meaning" } else if !keeps_condition(line, says) { "condition" } else if !keeps_figure(line, says) { "figure" } else if faithful(line, says) && promises(line).iter().all(|p| promises(says).contains(p)) { continue } else { "before" };
+            let kind = if !keeps_change(line, says) { "change" } else if !keeps_meaning(line, says) { "meaning" } else if !keeps_condition(line, says) { "condition" } else if !keeps_figure(line, says) { "figure" } else if !keeps_limit(line, says) { "limit" } else if faithful(line, says) && promises(line).iter().all(|p| promises(says).contains(p)) { continue } else { "before" };
             println!("GONE\t{n}\t{line}\t{says}\t{kind}");
         }
     }

@@ -1,0 +1,5 @@
+=£265 | We have fourteen rooms, so fourteen chairs. What's the rent for one?
+=£310 | We're a small practice with three chairs. What would one cost a month?
+=£265 | Twenty chairs across two clinics. What does a chair cost?
+=£310 | What does a chair cost a month?
+=£265 | We'd take a dozen chairs. What's the monthly rate?

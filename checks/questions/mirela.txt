@@ -1,0 +1,17 @@
+=at all/=broken/=else/=other | How fast do you answer us?
+=15 minutes | The whole clinic is standing still. When do we hear from you?
+=else/=other | When do you get back to us on normal questions?
+=at all/=broken | How long until a problem is solved?
+=2 working days | One function is broken. When is it fixed?
+=Basic/=Plus | What does it cost per clinic?
+=€230 | What's the Plus plan?
+=know/=other | What do you charge for moving our old data over?
+=€2,600 | We're on a system you've probably never seen. What's the move?
+=atient | How long do you keep data?
+=ogin | How long do you keep login records?
+=outside | How quickly do you close security holes?
+=first/=after/=After | How do we get out of the contract?
+=90 days/=after/=After | What's the notice period?
+=backup/NONE | What happens if you're down?
+=backup | How fast are you up again after a failure?
+=4 hours | How long does a restore take?

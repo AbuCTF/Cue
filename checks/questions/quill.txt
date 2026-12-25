@@ -1,0 +1,22 @@
+=€27 | We have a manual of sixty pages. What's a page?
+=€31 | It's only twelve pages. What would a page cost?
+=€23 | A hundred and forty pages. Price per page?
+=€27 | A hundred pages exactly, what's the price per page?
+=€31 | Twenty pages. How much is each?
+=€27 | Twenty-one pages then. What's one?
+=€44 | We need sixty pages certified. What's a page?
+=€7 | Could you proofread three hundred pages? What's that per page?
+=€9 | Proofreading for fifty pages, what do you charge a page?
+=€480 | We'd need an interpreter for two days. What's a day?
+=€430 | We'd book the interpreter for six days. What's the day rate?
+=€390 | There are eight of us, so eight users. What's the plan per month?
+=€210 | Two users. What would we pay a month?
+=offer | We're thirty users. What would we pay a month?
+=8% | We order about eight hundred pages a year. Do we get anything back?
+=30% | We have forty pages and need them fast. What does a rush cost?
+=61,000 | How many pages did you translate last year?
+=27 languages/=27 | We need our manual in four languages. How many do you do?
+=21 days | We'd order sixty pages in March. When is the invoice due?
+=€27 | [translation_21_100] What does a page cost? >> And for eighty pages?
+=€23 | You said on page 12 that it depends on size. We have three hundred pages. What's a page?
+=19 | How many translators do you have?

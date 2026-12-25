@@ -1,0 +1,5 @@
+=31 | We have three hundred employees. What's a payslip?
+=31 | There are two hundred and forty of us. What would a payslip be?
+=38 | We're fifty people. What does a payslip cost?
+=38 | What does a payslip cost?
+=31 | With a thousand employees, what do you charge per payslip?

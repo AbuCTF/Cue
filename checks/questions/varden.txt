@@ -1,0 +1,21 @@
+=other/=every | How quickly do you get back to us?
+=stopped/=other/=every | What's your response time?
+=20 minutes | Our pump has stopped. How soon do we hear from you?
+=2 working days | I've got a question about an invoice, when would I hear back?
+=90 minutes | And if it stops on a Saturday?
+=site/=farm | How long until a mechanic is here?
+=5 hours | We're on a building site. When is the mechanic there?
+=24 hours | It's for a farm. How long until somebody comes?
+=stock/=order | How long until we get our pump?
+=7 weeks | We need one built to order. When would that be here?
+=mainland/=islands | What does delivery cost?
+=£240 | We're on one of the islands. What's delivery?
+=New/=new/=Refurbished/=refurbished | How long is the warranty?
+=9 months | And on a refurbished one, how long is the warranty?
+=eals/=hoses | Are hoses covered as well?
+=month/=early | What's your notice period?
+=3 months | We'd take a yearly contract. How much notice is that?
+=month | Can we get out quickly if the project ends?
+=by phone | What happens when your system goes down?
+=backup | How long does it take you to restore everything?
+=backup | How fast are you back after an outage?

@@ -1,11 +1,15 @@
 [package]
 name = "cue"
-version = "0.1.33"
+version = "0.1.35"
 edition = "2024"
 description = "A private panel for live meetings"
 
 [build-dependencies]
 tauri-build = "2.8"
+
+[features]
+# Lets the test switches through in a release build, so the screen-share check can run on the same optimised code. Only "scripts/release.sh check" uses it.
+check = []
 
 [dependencies]
 calamine = "0.40"

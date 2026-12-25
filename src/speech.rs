@@ -6,6 +6,25 @@ use std::path::Path;
 
 pub const RATE: usize = 16_000;
 
+pub const MISSING: &str = "Cue’s other files are missing. Unpack the whole zip first"; // or Cue.exe was moved without its folder
+pub const DAMAGED: &str = "The speech model is damaged. Unpack the zip again";
+
+/// What belongs to the speech model, and how big it is at least. The libraries only have to be there: Windows doesn't load half a one, and a newer one has another size.
+const FILES: [(&str, u64); 6] = [
+    ("encoder.int8.onnx", 652_916_849),
+    ("decoder.int8.onnx", 7_257_753),
+    ("joiner.int8.onnx", 1_735_862),
+    ("tokens.txt", 8_952),
+    ("onnxruntime.dll", 0),
+    ("sherpa-onnx-c-api.dll", 0),
+];
+
+/// Whether it was unpacked to the end. Only the sizes, because reading 650 MB takes a while.
+pub fn trouble(dir: &Path) -> Option<&'static str> {
+    let size = |name: &str| std::fs::metadata(dir.join(name)).map(|m| m.len()).ok();
+    if FILES.iter().any(|(name, _)| size(name).is_none()) { Some(MISSING) } else { FILES.iter().any(|(name, least)| size(name) < Some(*least)).then_some(DAMAGED) }
+}
+
 // These mirror sherpa-onnx 1.13.8's c-api.h, field for field.
 #[repr(C)]
 struct Config {
@@ -144,5 +163,28 @@ impl Speech {
             (self.api.drop_stream)(self.stream);
             self.stream = (self.api.stream)(self.recognizer);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_model_that_was_not_unpacked_to_the_end_is_noticed() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-speech");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(trouble(&dir), Some(MISSING));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, size) in FILES {
+            std::fs::File::create(dir.join(name)).unwrap().set_len(size.min(9000)).unwrap(); // no 650 MB for a test
+        }
+        assert_eq!(trouble(&dir), Some(DAMAGED));
+        std::fs::remove_file(dir.join("tokens.txt")).unwrap();
+        assert_eq!(trouble(&dir), Some(MISSING));
+        std::fs::remove_dir_all(&dir).unwrap();
+        // The real one, which isn't in git.
+        let real = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().map(|p| p.join("models/speech")).find(|p| p.is_dir());
+        assert_eq!(real.and_then(|p| trouble(&p)), None);
     }
 }
