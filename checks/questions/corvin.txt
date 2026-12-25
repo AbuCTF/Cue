@@ -10,7 +10,7 @@ cancellation_same_day/=full price/=pay all | And if we cancel on the morning of 
 =€52 | Our event is on a Sunday. What do we pay for a waiter?
 =Netherlands/=Belgium | How much of the food is organic?
 =44% | How much of it is organic in Belgium?
-=during/=later/=n-site | How fast do you react to complaints?
+=during/=later/=n-site/=n site | How fast do you react to complaints?
 =4 working days | If we complain a week later, when do we get an answer?
 =20% | Is there a deposit?
 =no deposit | We're a city council. Do we pay a deposit?

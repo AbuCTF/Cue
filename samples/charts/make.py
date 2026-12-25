@@ -25,7 +25,7 @@ line = lambda s: f'<c:lineChart><c:grouping val="standard"/>{s}<c:axId val="1"/>
 levels = '<c:multiLvlStrRef><c:f>S!A1</c:f><c:multiLvlStrCache><c:ptCount val="4"/><c:lvl>' + pts(['Q3', 'Q4', 'Q1', 'Q2']) + '</c:lvl><c:lvl>' + pts(['2025', None, '2026', None]) + '</c:lvl></c:multiLvlStrCache></c:multiLvlStrRef>'
 years = words(['2023', '2024', '2025'])
 charts = [
-    ('Parcels per year', chart('Parcels delivered, in thousands', bar(ser(0, 'Bergen', years, [410, 455, 520]) + ser(1, 'Oslo', years, [380, 372, 401])), axes())),
+    ('Parcels per year', chart('Parcels delivered', bar(ser(0, 'Bergen', years, [410, 455, 520]) + ser(1, 'Oslo', years, [380, 372, 401])), axes(y='In thousands'))),
     ('Punctuality', chart('Late parcels', line(ser(0, 'Late', nums([45658, 45689, 45717], 'mmm\\-yy'), [0.071, 0.058, 0.043], '0.0%')), axes('dateAx'))),
     ('Where the money comes from', chart('Revenue by customer, 2025', '<c:pieChart>' + ser(0, 'Share', words(['Shops', 'Offices', 'Homes & flats']), [0.52, 0.31, 0.17], '0%') + '</c:pieChart>')),
     ('Quarters', chart('Revenue by quarter', bar(ser(0, 'Revenue', levels, [4.2, 4.6, 4.9, 5.3])), axes(fmt='"€"0"m"'))),
@@ -46,6 +46,13 @@ charts = [
     ('Fraction or percent', chart('Staff who left', bar(ser(0, 'Share in %', years, [0.08, 0.11, 0.09])), axes())),
     # Whose unit is it? The staff keep their own format, and the bare numbers stay out.
     ('Whose unit', chart('Revenue (£m) and staff', bar(ser(0, 'Revenue', years, [4.2, 4.6, 5.1]) + ser(1, 'Staff', years, [120, 131, 140], '0" people"')), axes())),
+    # A unit in the title over several series may belong to only one of them, and the names can't tell. 21 people are not £21m, nor 21%.
+    ('Only one is money', chart('Revenue (£m)', bar(ser(0, 'Revenue', years, [4.2, 4.6, 5.1]) + ser(1, 'Staff', years, [21, 24, 30])), axes())),
+    ('Only the staff are left', chart('Revenue (£m) and staff', bar(ser(0, 'Staff', years, [21, 24, 30])), axes())),
+    ('One series', chart('Revenue (£m)', bar(ser(0, 'Revenue', years, [4.2, 4.6, 5.1])), axes())),
+    ('Money and people', chart('Revenue and staff (£m)', bar(ser(0, 'Revenue', years, [4.2, 4.6, 5.1]) + ser(1, 'Staff', years, [21, 24, 30])), axes())),
+    ('Percent and people', chart('Gross margin and headcount (%)', bar(ser(0, 'Gross margin', years, [61, 63, 66]) + ser(1, 'Headcount', years, [21, 24, 30])), axes())),
+    ('Two amounts', chart('Revenue and costs (£m)', bar(ser(0, 'Revenue', years, [4.2, 4.6, 5.1]) + ser(1, 'Costs', years, [3.9, 4.05, 4.4])), axes())),
     # The same label twice. Nobody could say which quarter it is.
     ('Same label', chart('Orders', bar(ser(0, 'Orders', words(['Q1', 'Q2', 'Q1', 'Sum']), [310, 295, 342, 947])), axes())),
     # A bar without a fill holds up the one above it, and one series is switched off.

@@ -504,8 +504,33 @@ fn says(screen: Screen, ago: Duration, say: &str) -> Option<Screen> {
     (screen == Screen::Rest && ago < BRIEF).then_some(if say == "paused" { Screen::Note } else { Screen::Brief })
 }
 
+/// Standards with their number in words, as the speech model writes them. "The twenty seven thousand and one" is 27001, and the model doesn't see that without "ISO".
+fn standards(said: &str) -> String {
+    const NAMES: [(&str, &[&str]); 3] = [
+        ("27001", &["twenty seven thousand and one", "twenty seven thousand one", "twenty seven double oh one", "twenty seven oh oh one", "two seven zero zero one", "two seven oh oh one"]),
+        ("14001", &["fourteen thousand and one", "fourteen thousand one", "fourteen double oh one", "fourteen oh oh one"]),
+        ("9001", &["nine thousand and one", "nine thousand one"]),
+    ];
+    let mut said = said.to_string();
+    for (name, spoken) in NAMES {
+        for s in spoken {
+            // Only ASCII letters change, so the places stay the same.
+            let low = said.to_ascii_lowercase().replace('-', " ");
+            let whole = |from: usize| {
+                let (front, behind) = (&low[..from], low[from + s.len()..].trim_start());
+                !front.ends_with(char::is_alphanumeric) && !low[from + s.len()..].starts_with(char::is_alphanumeric) && !["ty ", "hundred ", "hundred and "].iter().any(|w| front.ends_with(w)) && !["hundred", "thousand", "point"].iter().any(|w| behind.starts_with(w))
+            };
+            if let Some(from) = low.find(s).filter(|f| whole(*f)) {
+                said.replace_range(from..from + s.len(), name);
+            }
+        }
+    }
+    said
+}
+
 /// What the model is told.
 pub fn question(before: &str, said: &str) -> String {
+    let said = standards(said);
     if before.is_empty() { format!("They said: {said}") } else { format!("Already answered: {before}\nThey said: {said}") }
 }
 
@@ -606,6 +631,24 @@ mod tests {
         }
 
         fn reset(&mut self) {}
+    }
+
+    #[test]
+    fn a_standard_said_in_words_gets_its_number() {
+        for (said, want) in [
+            ("and the twenty seven thousand and one, do you have that one yet", "and the 27001, do you have that one yet"),
+            ("Are you ISO twenty-seven thousand and one certified?", "Are you ISO 27001 certified?"),
+            ("Nine thousand and one?", "9001?"),
+            ("We’d want fourteen thousand and one.", "We’d want 14001."),
+            // Amounts stay as they are.
+            ("twenty seven thousand one hundred boxes", "twenty seven thousand one hundred boxes"),
+            ("one hundred and nine thousand and one", "one hundred and nine thousand and one"),
+            ("twenty nine thousand and one", "twenty nine thousand and one"),
+            ("nine thousand and ones", "nine thousand and ones"),
+            ("What do twenty seven thousand cost?", "What do twenty seven thousand cost?"),
+        ] {
+            assert_eq!(standards(said), want);
+        }
     }
 
     #[test]

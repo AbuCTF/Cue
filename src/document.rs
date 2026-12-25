@@ -385,12 +385,11 @@ fn chart(xml: &str) -> Option<(String, bool)> {
                 value = format!("{value} {word}");
             }
             // "In thousands" often stands only in a title. A 410 that means 410,000 is the worst mistake a chart can cause.
-            let words = value.trim_start_matches(|c: char| !c.is_alphabetic());
+            let words = value.trim_start_matches(|c: char| !c.is_ascii_digit()).trim_start_matches(|c: char| !c.is_alphabetic());
             if !value.contains('%') && matches!(words, "" | "k" | "m" | "bn" | "thousand" | "million" | "billion") {
-                // A title about two things doesn't say whose unit it is: "Revenue (£m) and staff". Nor does one for two axes.
-                let joined = all.len() > 1 && titles.to_lowercase().split_whitespace().any(|w| matches!(w, "and" | "&" | "vs" | "vs." | "versus" | "+" | "/"));
+                // Over several series a title doesn't say whose unit it is: under "Revenue (£m)" there can be a line for staff, and 21 people are not £21m.
                 let whole_chart = || match unit_in(&titles, false) {
-                    Unit::One(..) if joined || !shared => Unit::Unclear,
+                    u @ Unit::One(..) if all.len() > 1 || two_things(&titles) && !s.name.is_empty() && !stands_before(&titles, &s.name, &u) => Unit::Unclear,
                     u => u,
                 };
                 let named = [unit_in(&s.name, true), unit_in(&up.title, true)].into_iter().find(|u| *u != Unit::None).unwrap_or_else(whole_chart);
@@ -457,12 +456,44 @@ fn with_unit(value: &str, stored: &str, label: Option<&str>, axis: Option<&str>)
 
 /// A value whose own format says nothing gets the sign and the unit of its axis: "£4.2m".
 fn on_axis(value: &str, stored: &str, axis: Option<&str>) -> String {
-    let first = axis.filter(|a| !is_plain(a)).unwrap_or_default().split(';').next().unwrap_or_default();
+    let first = section(axis.filter(|a| !is_plain(a)).unwrap_or_default(), value.trim().parse().unwrap_or_default());
     if let (Ok(n), Some(from), Some(to)) = (value.trim().parse::<f64>(), first.find(['0', '#']), first.rfind(['0', '#'])) && first[from..=to].chars().all(|c| matches!(c, '0' | '#' | '.' | ',')) {
         let number = if first[from..=to].contains(',') { "#,##0" } else { "0" };
         return cell(&Data::Float(n), &format!("{}{number}{}", &first[..from], &first[to + 1..]));
     }
     shown(value, stored, false, false)
+}
+
+/// "Revenue (£m) and staff", "Revenue, staff (£m)". Not "Revenue, 2025 (£m)", "Parcels, in thousands" or "Price (£/month)".
+fn two_things(title: &str) -> bool {
+    let (mut text, mut depth) = (String::new(), 0);
+    for c in title.to_lowercase().chars() {
+        depth += i32::from(matches!(c, '(' | '['));
+        if depth == 0 {
+            text.push(if c == '–' { '-' } else { c });
+        }
+        depth -= i32::from(matches!(c, ')' | ']') && depth > 0);
+    }
+    let mut parts = text.split([',', ';', ':']).flat_map(|p| p.split(" - "));
+    parts.next();
+    let more = parts.map(str::trim).any(|p| !p.is_empty() && !p.starts_with(|c: char| c.is_ascii_digit()) && unit_in(p, true) == Unit::None);
+    more || text.contains(['&', '+', '/']) || text.split_whitespace().any(|w| matches!(w, "and" | "vs" | "vs." | "versus"))
+}
+
+/// Whether the unit follows the name directly: "Revenue and staff (£m)" for Staff.
+fn stands_before(title: &str, name: &str, unit: &Unit) -> bool {
+    let (title, name) = (title.to_lowercase(), name.trim().to_lowercase());
+    title.match_indices(&name).any(|(at, _)| {
+        let behind = &title[at + name.len()..];
+        let rest = behind.trim_start_matches([' ', ',', ':']);
+        let words: Vec<&str> = rest.split_whitespace().take(2).collect();
+        let head = match words.first() {
+            Some(w) if w.starts_with(['(', '[']) => rest.split_inclusive([')', ']']).next().unwrap_or_default().to_string(),
+            Some(w) if *w == "in" || unit_in(w, true) != Unit::None => words.join(" "),
+            _ => return false,
+        };
+        !title[..at].ends_with(char::is_alphanumeric) && !behind.starts_with(char::is_alphanumeric) && unit_in(&head, true) == *unit
+    })
 }
 
 /// The unit that a title names. If it names two, or one that may not be meant as a unit, nobody can say what a bare value is.
@@ -515,7 +546,7 @@ fn unit_in(title: &str, short: bool) -> Unit {
 }
 
 fn in_unit(value: &str, sign: &str, unit: &str) -> String {
-    let sign = if unit == "%" || value.contains(['£', '€', '$']) { "" } else { sign };
+    let sign = if unit == "%" || value.contains(['£', '€', '$']) || value.trim_start_matches('-').starts_with(char::is_alphabetic) { "" } else { sign };
     match value.strip_prefix('-') {
         Some(v) => format!("-{sign}{v}{unit}"),
         None => format!("{sign}{value}{unit}"),
@@ -650,9 +681,17 @@ fn cell(value: &Data, format: &str) -> String {
         }
         other => return other.to_string().trim().replace('\n', " "),
     };
-    let mut code = format.split(';').next().unwrap_or_default().to_string();
-    // [$€-407] carries a currency, "text" and \x are shown as they are.
-    let currency = ["$", "€", "£", "₹", "¥"].into_iter().find(|c| code.replace("[$-", "").replace("[$", "[").contains(c) || (*c == "$" && code.contains("[$$")));
+    let mut code = section(format, number);
+    // [$€-407] and [$CHF] carry a currency, "text" and \x are shown as they are.
+    let named = code.split("[$").skip(1).filter_map(|c| c.split([']', '-']).next()).map(str::trim).find(|c| c.contains(char::is_alphabetic)).map(|c| match c {
+        "EUR" => "€".to_string(),
+        "GBP" => "£".to_string(),
+        "USD" | "US$" => "$".to_string(),
+        c if c.ends_with(char::is_alphabetic) => format!("{c} "),
+        c => c.to_string(),
+    });
+    let sign = ["$", "€", "£", "₹", "¥"].into_iter().find(|c| code.replace("[$-", "").replace("[$", "[").contains(c) || (*c == "$" && code.contains("[$$")));
+    let currency = named.or(sign.map(str::to_string));
     while let (Some(a), Some(b)) = (code.find('['), code.find(']')) {
         if a > b {
             break;
@@ -679,6 +718,34 @@ fn cell(value: &Data, format: &str) -> String {
         }
     }
     format!("{}{}{text}{}", if shown < 0.0 { "-" } else { "" }, currency.unwrap_or_default(), if percent { "%".to_string() } else { unit })
+}
+
+/// The part of a format that is for this number. [>=1000000]0.0,,"m";[>=1000]0.0,"k";0 has one for each size, and shows 412,600 as 412.6k.
+fn section(format: &str, number: f64) -> String {
+    let mut quoted = false;
+    let parts: Vec<&str> = format.split(|c| {
+        quoted ^= c == '"';
+        c == ';' && !quoted
+    }).collect();
+    let condition = |part: &str| {
+        let from = ["[<", "[>", "[="].into_iter().filter_map(|s| part.find(s)).min()?;
+        let to = from + part[from..].find(']')?;
+        let what = &part[from + 1..to];
+        let limit: f64 = what.trim_start_matches(['<', '>', '=']).trim().parse().ok()?;
+        let holds = match &what[..what.len() - what.trim_start_matches(['<', '>', '=']).len()] {
+            "<" => number < limit,
+            "<=" => number <= limit,
+            ">" => number > limit,
+            ">=" => number >= limit,
+            "<>" => number != limit,
+            _ => number == limit,
+        };
+        Some((holds, format!("{}{}", &part[..from], &part[to + 1..])))
+    };
+    if condition(parts[0]).is_none() {
+        return parts[0].to_string();
+    }
+    parts.iter().find_map(|p| condition(p).map_or_else(|| Some(p.to_string()), |(holds, rest)| holds.then_some(rest))).unwrap_or_default()
 }
 
 /// "k", " m", "k€", "bn USD". Not " units".
@@ -820,6 +887,60 @@ mod tests {
         ] {
             assert_eq!(cell(&Data::Float(n), code), want, "{n} {code}");
         }
+    }
+
+    #[test]
+    fn a_title_can_be_about_two_things() {
+        for (title, want) in [
+            ("Revenue (£m) and staff", true),
+            ("Revenue, staff (£m)", true),
+            ("Revenue/staff (£m)", true),
+            ("Revenue – staff (£m)", true),
+            ("Gross margin & headcount (%)", true),
+            ("Revenue (£m), staff", true),
+            ("Revenue (£m)", false),
+            ("Revenue, 2025 (£m)", false),
+            ("Parcels delivered, in thousands", false),
+            ("Revenue by year – £m", false),
+            ("Price (£/month)", false),
+            ("Our year\nin £m", false),
+        ] {
+            assert_eq!(two_things(title), want, "{title}");
+        }
+        let m = Unit::One("£", "m");
+        assert!(stands_before("Sales and marketing (£m)", "Sales and marketing", &m) && stands_before("Staff and revenue in £m", "Revenue", &m));
+        assert!(!stands_before("Revenue, staff £m", "Revenue", &m) && stands_before("Costs, revenue £m by year", "Revenue", &m));
+        assert!(!stands_before("Revenue (£m) and staff", "Staff", &m) && !stands_before("Revenue and staff (£m)", "Revenue", &m) && !stands_before("Net revenues (£m) and tax", "revenue", &m));
+    }
+
+    #[test]
+    fn a_format_can_have_a_part_for_each_size() {
+        let sizes = "[>=1000000]£0.0,,\"m\";[>=1000]£0.0,\"k\";£0";
+        for (n, code, want) in [
+            (4_200_000.0, sizes, "£4.2m"),
+            (412_600.0, sizes, "£412.6k"),
+            (412.0, sizes, "£412"),
+            (-9.5, sizes, "-£9.50"),
+            (412_600.0, "[>=1000000]£0.0,,\"m\"", "412600"), // Excel shows nothing at all
+            (5.0, "[Red][<10]0.0;[Blue]0", "5.0"),
+            (50.0, "[Red][<10]0.0;[Blue]0", "50"),
+            (1250.0, "\"a;b\"#,##0;0", "1,250"),
+            (1250.0, "[$EUR] #,##0", "€1,250"),
+            (1250.0, "#,##0 [$GBP-809]", "£1,250"),
+            (-1250.0, "[$CHF] #,##0", "-CHF 1,250"),
+            (1250.0, "[$CA$-1009]#,##0", "CA$1,250"),
+            (1250.0, "[$US$-409]#,##0", "$1,250"),
+            (1250.0, "[$$-409]#,##0", "$1,250"),
+            (1250.0, "#,##0 [$€-407]", "€1,250"),
+            (4_200_000.0, "[$CHF] 0.0,,\"m\"", "CHF 4.2m"),
+        ] {
+            assert_eq!(cell(&Data::Float(n), code), want, "{n} {code}");
+        }
+    }
+
+    #[test]
+    fn a_currency_code_stays_with_its_number() {
+        assert_eq!(in_unit("CHF 4.2", "£", " thousand"), "CHF 4.2 thousand");
     }
 
     #[test]
@@ -1001,7 +1122,7 @@ mod tests {
     #[test]
     fn every_value_of_a_chart_has_its_own_label() {
         let (parts, unread) = slides(include_bytes!("../samples/charts/charts.pptx")).unwrap();
-        assert_eq!(unread, 5); // the one with a unit in a title about two things, the one without years, the one that could be a fraction or percent, the one with a label twice, the one with a clear bar
+        assert_eq!(unread, 10); // the six with a unit in the title that may be for something else, the one without years, the one that could be a fraction or percent, the one with a label twice, the one with a clear bar
         let text: String = parts.iter().map(|p| format!("[{}]\n{}", p.place, p.text.lines().filter(|l| !l.trim().is_empty()).fold(String::new(), |t, l| t + l + "\n"))).collect();
         assert_eq!(text, include_str!("../samples/charts/expected.txt").replace("\r\n", "\n"));
     }

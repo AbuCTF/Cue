@@ -1,6 +1,6 @@
 [slide 1]
 Parcels per year
-Chart: Parcels delivered, in thousands
+Chart: Parcels delivered, In thousands
 Bergen, 2023: 410 thousand
 Bergen, 2024: 455 thousand
 Bergen, 2025: 520 thousand
@@ -92,11 +92,27 @@ Staff, 2023: 120 people
 Staff, 2024: 131 people
 Staff, 2025: 140 people
 [slide 16]
+Only one is money
+[slide 17]
+Only the staff are left
+[slide 18]
+One series
+Chart: Revenue (£m)
+Revenue, 2023: £4.2m
+Revenue, 2024: £4.6m
+Revenue, 2025: £5.1m
+[slide 19]
+Money and people
+[slide 20]
+Percent and people
+[slide 21]
+Two amounts
+[slide 22]
 Same label
 Chart: Orders
 Orders, Q2: 295
 Orders, Sum: 947
-[slide 17]
+[slide 23]
 Not on the chart
 Chart: Cost bridge
 Added cost, 2023: 40
