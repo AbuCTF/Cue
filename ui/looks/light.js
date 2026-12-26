@@ -135,7 +135,7 @@ const full = {
     node("ul", "", v.app !== undefined && opens("listen", null, "Listen to", v.app ?? "Everything"), v.screen && opens("screens", null, "Show on", v.screen),
       v.minutes !== undefined && select("length", "Length", String(v.minutes), [["0", "No end"], ["30", "30"], ["45", "45"], ["60", "60 minutes"]]),
       v.record !== undefined && select("record", "Record", v.record ? "on" : "off", [["off", "Off"], ["on", "On"]])),
-    v.trouble === "disk" ? node("p", "hint", node("span", "flag", "Less than 2 GB is free, so Cue can’t record")) :
+    ["disk", "nomp3"].includes(v.trouble) ? node("p", "hint", node("span", "flag", v.trouble === "disk" ? "Less than 2 GB is free, so Cue can’t record" : "This Windows can’t make MP3 files, so Cue can’t record")) :
     v.record ? node("p", "hint", node("b", "", "Tell the others first. In many countries you have to"), `\n${TROUBLE[v.trouble] ?? "You are recorded too, even while you are muted in the call"}\nThe sound is deleted after 30 days, the notes stay`) : null,
   ],
   screens: (v) => [
@@ -160,7 +160,8 @@ const full = {
       node("div", "head", node("h2", "", when(v.begun), " ", node("small", "", many(v.minutes, "minute"))), node("div", "", parts.length ? button("copy", v.id, "", "Copy") : null, v.past ? button("back", null, "", "Back") : button("done", null, "go", "Done"))),
       nothing || v.from ? node("p", "hint", [v.from && `From ${v.from}, Cue was restarted`, nothing].filter(Boolean).join("\n")) : null,
       parts.length ? Object.assign(node("div", "body", ...parts), { tabIndex: 0, ariaLabel: "Notes" }) : null, // the arrow keys move it
-      v.sound ? node("div", "foot", node("span", "", `Recording, ${heavy(v.sound.bytes)}, ${v.sound.keep ? "kept" : `deleted in ${many(v.sound.days, "day")}`}`), node("div", "", button("keep", v.id, "", v.sound.keep ? "Don’t keep" : "Keep"), button("play", v.id, "", "Open"))) : null,
+      !v.sound ? null : !v.sound.bytes ? node("p", "hint", v.sound.stopped === "disk" ? "Nothing was recorded, the disk was nearly full" : "The recording couldn’t be saved") : v.sound.stopped && node("p", "hint why", v.sound.stopped === "disk" ? "The recording stopped early, the disk was nearly full" : "The recording stopped early, the rest couldn’t be saved"),
+      v.sound?.bytes ? node("div", "foot", node("span", "", `Recording, ${heavy(v.sound.bytes)}, ${v.sound.keep ? "kept" : `deleted in ${many(v.sound.days, "day")}`}`), node("div", "", button("keep", v.id, "", v.sound.keep ? "Don’t keep" : "Keep"), button("play", v.id, "", "Open"))) : null,
     ];
   },
   past: (v) => [
@@ -229,7 +230,7 @@ const full = {
     };
     const part = (name, title, list, row) => (list?.length ? node("div", `part ${name}`, node("h3", "", title), node("ul", "", ...list.map(row))) : null);
     const parts = [part("gaps", "Cue found nothing on this", v.gaps, gap), part("shown", "What Cue would show", v.shown, (s) => node("li", "", node("div", "note", node("span", "", s.question), node("small", "", `${s.line.replace(/\.$/, "")}, `, node("span", "src-name", s.source)))))].filter(Boolean);
-    const say = v.busy ? "Asking twelve questions, a few seconds" : v.problem ? "" : !v.gaps && !v.shown ? "Cue tries twelve questions they could ask, and shows which ones your files can’t answer" : !v.gaps?.length ? "Cue found an answer to all of them" : "";
+    const say = v.busy ? "Finding questions and trying them, about ten seconds" : v.problem ? "" : !v.gaps && !v.shown ? "Cue tries likely questions and shows where it has no answer" : !parts.length ? "Cue found no questions to try" : !v.gaps?.length ? "Cue found an answer to all of them" : "Press a question to write the answer yourself";
     return [node("div", "head", node("h2", "", "Likely questions"), button("back", null, "", "Back")), node("div", "field", who, ask),
       v.problem && !v.busy ? node("p", "hint", node("span", "flag", v.problem)) : say ? node("p", "hint", say) : null,
       parts.length ? Object.assign(node("div", "body", ...parts), { tabIndex: 0, ariaLabel: "Questions" }) : null];

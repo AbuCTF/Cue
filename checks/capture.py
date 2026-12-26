@@ -9,6 +9,7 @@ and what to check, one of these (without one: the panel with an answer):
 --corner      the top left corner of the main screen, where Tauri's window library keeps a window of 16x16 pixels that shows nothing. A minute and a half
 --files       the files screen, then the facts of a file. Only the invented Larkfield samples, never the real files. Two minutes
 --picker      Windows' own file picker, opened from the files screen. Windows puts it on the main screen and may give it the focus. Two minutes
+--notes       the page with the notes after "End the call". Needs a Cue with the length of a call (version B). Two minutes
 --all         all six in a row after one wait, about thirteen minutes
 --open        the Cue.exe that the person has opened: starts and changes nothing in it. It watches every window of it from the start. Once a call has
               begun and nobody touches the PC for 8 seconds, it plays one question aloud and looks while the answer is up. Cue.exe has no
@@ -44,6 +45,7 @@ TRIAL = -9000  # off every monitor
 ASIDE = -700  # left of the overlay that another app keeps at the top centre
 AT, PORT = (1000, 1000), 9377  # where "test-open" in main.rs puts the click, and the debugging port that asks for it
 u, k32 = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
+user_errors = ctypes.WinDLL("user32", use_last_error=True)  # for calls whose reason for failing is wanted
 ROUTES = {"wgc": "Windows Graphics Capture", "dxgi": "Desktop Duplication", "browser-chrome": "Chrome share, viewer's side", "browser-edge": "Edge share, viewer's side"}
 
 
@@ -200,6 +202,8 @@ def box(mode):
         return (0, 0, 80, 60)
     if mode == "picker":
         return (max(0, (screen - math.ceil(708 * s)) // 2 + ASIDE - 15), 0, math.ceil(1230 * s), math.ceil(750 * s))
+    if mode == "notes":  # as wide as the panel, and up to 750 high
+        return ((screen - math.ceil(W * s)) // 2 + ASIDE, 0, math.ceil(W * s), math.ceil(750 * s))
     if mode == "files":  # 520x526 and the room for its shadow, before scaling
         return ((screen - math.ceil(W * s)) // 2 + ASIDE, 0, math.ceil(W * s), math.ceil(560 * s))
     m = SCREEN or monitors()[0]
@@ -220,6 +224,7 @@ def target(mode, windows):
                 or mode == "notice" and ww >= 100 * s and abs(wh - 32 * s) <= 1
                 or mode == "files" and ww >= math.ceil(520 * s) and wh >= math.ceil(180 * s)
                 or mode == "picker" and ww >= math.ceil(800 * s) and wh >= math.ceil(400 * s)
+                or mode == "notes" and ww >= math.ceil(400 * s) and wh >= math.ceil(100 * s)  # only looked for once the page is up
                 or mode == "corner" and 0 <= x < 80 and 0 <= y < 60):
             out.append((x, y, fw, fh, ww * wh, int(affinity)))
     return out
@@ -285,6 +290,29 @@ def kill(p):
 CUTS = {}  # by window
 
 
+READ = {}  # for the log: what was last read for a window
+
+
+def affinity(h):
+    """The window's privacy setting as Windows gives it. -1 if it can't be read, which counts as not hidden. None if it can't be read because the window is gone right after."""
+    a = w.DWORD()
+    got = user_errors.GetWindowDisplayAffinity(w.HWND(h), ctypes.byref(a))
+    value, error = (a.value, 0) if got else (-1, ctypes.get_last_error())
+    if not got:
+        for _ in range(20):
+            if not u.IsWindow(w.HWND(h)):
+                value = None
+                break
+            time.sleep(0.025)
+    r = w.RECT()
+    u.GetWindowRect(w.HWND(h), ctypes.byref(r))
+    if (not got or r.right - r.left == 16) and READ.get(h) != (value, error):  # the small window, and whatever can't be read
+        READ[h] = (value, error)
+        said = f"reads {value}" if got else f"not readable, error {error}, " + ("the window is gone" if value is None else "the window is still there")
+        print(f"      {time.strftime('%H:%M:%S')}.{int(time.time() * 1000) % 1000:03} window {h} of 16x16 or unreadable: {said}", flush=True)
+    return value
+
+
 def cue_windows(pid):
     """Visible windows of Cue's process: place, the size that Windows leaves of it if it is cut, and privacy setting."""
     out = []
@@ -299,8 +327,10 @@ def cue_windows(pid):
             if u.GetWindowRgnBox(w.HWND(h), ctypes.byref(c)):
                 CUTS[h] = f" cut to {c.right - c.left}x{c.bottom - c.top}"
             cut = CUTS.get(h, "")  # this reading fails now and then, and then the last one counts
-            u.GetWindowDisplayAffinity(w.HWND(h), ctypes.byref(a))
-            out.append(f"{r.right - r.left}x{r.bottom - r.top} at {r.left},{r.top}{cut} affinity {a.value}")
+            size, value = f"{r.right - r.left}x{r.bottom - r.top}", affinity(h)
+            if value is None:  # gone while it was being looked at
+                return True
+            out.append(f"{size} at {r.left},{r.top}{cut} affinity {value}")
         return True
     u.EnumWindows(each, 0)
     return out
@@ -334,6 +364,15 @@ def cue(listen_to, name, env):
     return subprocess.Popen([str(HERE.parent / "target" / "check" / "cue.exe"), "--app", listen_to], cwd=HERE.parent, env=env, stdout=log, stderr=log)
 
 
+def helper(line):
+    """The window of 16x16 pixels of Tauri's window library, before Cue has hidden it, in the first moments after a start. It is never drawn."""
+    return line.startswith("16x16 at 0,0") and line.endswith("affinity 0")
+
+
+def listed(windows):
+    return " | ".join(line + " (the library's own window, never drawn)" * helper(line) for line in windows)
+
+
 def nothing_seen():
     return {"polls": 0, "first": None, "last": None, "area": 0, "affinity": [], "outside": 0, "place": None}
 
@@ -343,6 +382,8 @@ def look(mode, pid, seen, windows, rect):
     (bx, by, bw, bh), now, t = rect, cue_windows(pid), time.perf_counter()
     windows += [s for s in now if s not in windows]
     found = target(mode, now)
+    if any(map(helper, now)):
+        seen["helper"] = t
     if found:
         seen["polls"] += 1
         seen["first"], seen["last"] = seen["first"] or t, t
@@ -367,7 +408,7 @@ def seen_by(got, a, b):
             "stopped": {r: g["stopped"] for r, g in got.items()}}
 
 
-OPENERS = {"menu": "open-menu.ts", "files": "open-facts.ts", "picker": "open-picker.ts"}
+OPENERS = {"menu": "open-menu.ts", "files": "open-facts.ts", "picker": "open-picker.ts", "notes": "drive-notes.ts"}
 
 
 def pretended():
@@ -377,12 +418,16 @@ def pretended():
 
 def run(mode, got, private, watch, drive=None):
     """One run of the app. Returns what each capture saw, what was in front, and whether someone came back."""
-    pl, listen_to = player(wait=0 if mode == "answer" else 200)
+    pl, listen_to = player(wait=0 if mode in ("answer", "notes") else 200)
     env = {"CUE_ASIDE": str(ASIDE), **({} if private else {"CUE_SHOWN": "1"})}
     if mode == "notice":
         env |= {"DEEPINFRA_API_KEY": None, "CUE_START": None, "CUE_HANG": "100", "CUE_LATE": "18"}
     else:
         env |= {"CUE_GAIN": "100", "CUE_START": "1"}
+    if mode == "notes":
+        env["CUE_CLOCK"] = "30"  # a shorter call than 2 minutes has no notes: here 4 seconds are as long
+    calls = HERE.parent / "data" / "samples" / "calls"  # what a run saves there is removed after it
+    had = set(calls.iterdir()) if calls.exists() else set()
     if mode in ("files", "picker"):
         env |= {"DEEPINFRA_API_KEY": "made-up", "CUE_START": None, "CUE_GAIN": None}  # nothing is asked: the samples are compared already
     if mode in OPENERS or drive:
@@ -390,7 +435,7 @@ def run(mode, got, private, watch, drive=None):
     sizes = HERE.parent / "data" / "samples" / "size"  # read by Cue when it starts. Put back afterwards
     was = sizes.read_bytes() if sizes.exists() else None
     sizes.write_text(SIZE)
-    name = {"answer": "", "menu": "menu-", "notice": "notice-", "corner": "corner-", "files": "files-", "picker": "picker-"}[mode] + ("private" if private else "shown")
+    name = {"answer": "", "menu": "menu-", "notice": "notice-", "corner": "corner-", "files": "files-", "picker": "picker-", "notes": "notes-"}[mode] + ("private" if private else "shown")
     a = time.perf_counter()
     app = cue(listen_to, name, env)
     pid, opener, said, opened = app.pid, None, [], None
@@ -410,7 +455,7 @@ def run(mode, got, private, watch, drive=None):
                 said.append((time.perf_counter(), json.loads(line)))
         threading.Thread(target=listen, daemon=True).start()
     try:
-        while time.perf_counter() - a < {"answer": 62, "menu": 120, "notice": 45, "corner": 20, "files": 120, "picker": 120}[mode] and app.poll() is None:
+        while time.perf_counter() - a < {"answer": 62, "menu": 120, "notice": 45, "corner": 20, "files": 120, "picker": 120, "notes": 90}[mode] and app.poll() is None:
             for t, o in list(said):
                 menu.update({k: v for k, v in o.items() if k in menu})
                 if "open" in o:
@@ -421,7 +466,7 @@ def run(mode, got, private, watch, drive=None):
                 back = True
                 break
             front += in_front(pid)
-            found = look(mode, pid, seen, windows, rect)
+            found = look(mode, pid, seen, windows, rect) if mode != "notes" or opened else []
             if mode == "picker" and found and not opened:  # it's Windows' own window, so the page can't say when it is there
                 opened, menu["open"] = time.perf_counter(), "yes"
             if opened:
@@ -432,6 +477,8 @@ def run(mode, got, private, watch, drive=None):
     finally:
         kill(app)
         kill(pl)
+        for new in (set(calls.iterdir()) - had if calls.exists() else ()):
+            shutil.rmtree(new, ignore_errors=True)
         if opener:
             kill(opener)
         if drive:
@@ -851,22 +898,39 @@ def opened(rehearsal=False):
             kill(mine)
 
 
-def trial():
-    """Everything but the captures, off every monitor."""
-    global ASIDE
+def trial(wanted=()):
+    """Everything but the captures, off every monitor. With names, only those of answer menu notice corner files notes second move picker."""
+    global ASIDE, SCREEN
     ASIDE, bad = TRIAL, 0
-    for mode in ("answer", "menu", "notice", "corner", "files"):
+    for mode in ("second", "move"):
+        if mode in (wanted or ("second", "move")) and len(monitors()) > 1:
+            SCREEN = monitors()[1] if mode == "second" else None
+            z = run("answer", {}, True, False, "stay" if mode == "second" else "move")
+            SCREEN = None
+            if mode == "second":
+                why = fault("answer", z, True)
+            else:
+                moves, s = [o for o in z["driver"] if "moved" in o], z["seen"]
+                why = None if len(moves) >= 4 and s["polls"] >= 100 and s["affinity"] == [17] and z["answered"] else f"{len(moves)} moves, {s['polls']} checks, affinity {s['affinity']}, answered {z['answered']}"
+            bad += bool(why)
+            print(f"TRIAL {mode}: {why or 'works'}. In front in {z['front']} checks. Windows: {listed(z['windows'])}", flush=True)
+    for mode in [m for m in ("answer", "menu", "notice", "corner", "files", "notes") if m in (wanted or (m,))]:
         z = run(mode, {}, True, False)
         why = fault(mode, z, True)
         bad += bool(why)
-        print(f"TRIAL {mode}: {why or 'works'}. In front in {z['front']} checks. Windows: {' | '.join(z['windows'])}", flush=True)
+        print(f"TRIAL {mode}: {why or 'works'}. In front in {z['front']} checks. Windows: {listed(z['windows'])}", flush=True)
+    if wanted:
+        if "picker" in wanted:  # with --open, which shares its desktop
+            bad += subprocess.run([sys.executable, str(HERE / "apart.py"), sys.executable, "-u", __file__, "--trial-apart"]).returncode
+        print("TRIAL:", f"{bad} FAILED" if bad else f"works: {' '.join(wanted)}", flush=True)
+        return bad
     said = photo(False, lambda: False, "trial")  # never over the real ones
     bad += said != "4 of 4 saved"
     print(f"TRIAL photo: {said}. The pictures are empty, because nothing is there", flush=True)
     for old in (HERE.parent / "target" / "pictures").glob("trial-?.png"):
         old.unlink()
     bad += subprocess.run([sys.executable, str(HERE / "apart.py"), sys.executable, "-u", __file__, "--trial-apart"]).returncode
-    print("TRIAL:", f"{bad} FAILED" if bad else "all eight work. This says nothing about what a share shows", flush=True)
+    print("TRIAL:", f"{bad} FAILED" if bad else "all of them work. This says nothing about what a share shows", flush=True)
     return bad
 
 
@@ -878,7 +942,7 @@ def trial_apart():
         z = run("picker", {}, True, False)
         why = fault("picker", z, True)
         bad += bool(why)
-        print(f"TRIAL picker: {why or 'works'}. Windows: {' | '.join(z['windows'])}", flush=True)
+        print(f"TRIAL picker: {why or 'works'}. Windows: {listed(z['windows'])}", flush=True)
     test, samples = HERE.parent / "data" / "test", HERE.parent / "data" / "samples"
     test.mkdir(exist_ok=True)
     for name in ("facts.json", "both.json"):
@@ -905,6 +969,8 @@ def fault(mode, z, private):
         return f"{who}: the menu didn't open ({m['failed'] or 'no answer in time'})"
     if mode == "picker" and not m["open"]:
         return f"{who}: the file picker didn't open ({m['failed'] or 'not in time'})"
+    if mode == "notes" and not m["open"]:
+        return f"{who}: the notes page didn't come ({m['failed'] or 'not in time'})"
     if mode == "files" and not m["open"]:
         return f"{who}: the facts of a file didn't open ({m['failed'] or 'no answer in time'})"
     if mode == "files" and len({line.split(" affinity")[0].split()[-1] for line in z["windows"] if target(mode, [line])}) < 2:
@@ -917,6 +983,8 @@ def fault(mode, z, private):
         return f"{who}: only one of the two lines came"
     if mode == "answer" and not z["answered"]:
         return f"{who}: the log shows no answer"
+    if private and s.get("helper", z["start"]) - z["start"] > 10:
+        return f"{who}: the library's 16x16 window was still without privacy {s['helper'] - z['start']:.0f} s after the start"
     if s["outside"]:
         return f"{who}: the window reached outside the measured box"
     if (s["affinity"][-1:] if mode == "corner" else s["affinity"]) != [affinity]:  # that window is there a moment before Cue can hide it
@@ -953,14 +1021,14 @@ def verdict(mode, r, noise, on, off):
 
 
 def report(mode, noise, on, off):
-    title = {"answer": "Panel with an answer", "menu": "Menu", "notice": "Both lines at the start", "corner": "Corner at the top left", "files": "Files and their facts", "picker": "Windows' file picker", "open": "Cue.exe itself, with an answer"}[mode]
+    title = {"answer": "Panel with an answer", "menu": "Menu", "notice": "Both lines at the start", "corner": "Corner at the top left", "files": "Files and their facts", "picker": "Windows' file picker", "notes": "Notes page after a call", "open": "Cue.exe itself, with an answer"}[mode]
     words = []
     for r, route_name in ROUTES.items():
         v, n = verdict("answer" if mode == "open" else mode, r, noise[r], on, off)
         words.append(v.split(",")[0])
         print(f"{title}, {route_name}: {v}\n    backdrop alone {n['noise']}, counts above {n['limit']}, control needs {n['need']}\n    privacy on:  {n['on']}\n    privacy off: {n['off']}")
     for name, z in (("on", on), ("off", off)):
-        print(f"{title}, privacy {name}: Cue was in front in {z['front']} checks. Seen: {z['seen']['polls']} checks, affinity {z['seen']['affinity']}. Windows: {' | '.join(z['windows'])}")
+        print(f"{title}, privacy {name}: Cue was in front in {z['front']} checks. Seen: {z['seen']['polls']} checks, affinity {z['seen']['affinity']}. Windows: {listed(z['windows'])}")
     overall = "SEEN" if "SEEN" in words else "PASS" if words == ["PASS"] * len(ROUTES) else "NOT RUN"
     print(f"RESULT {title}: {overall}", flush=True)
     return overall
@@ -976,12 +1044,12 @@ if __name__ == "__main__":
     elif "--trial-apart" in sys.argv:
         sys.exit(trial_apart())
     elif "--trial" in sys.argv:
-        sys.exit(trial())
+        sys.exit(trial(sys.argv[sys.argv.index("--trial") + 1:]))
     elif "--open" in sys.argv:
         sys.exit(0 if opened() else 1)
     elif "--now" in sys.argv or "--when-idle" in sys.argv:
         watch, give_up = "--when-idle" in sys.argv, time.time() + 45 * 60
-        modes = ["answer", "menu", "notice", "corner", "files", "picker"] if "--all" in sys.argv else ["picker"] if "--picker" in sys.argv else ["menu"] if "--menu" in sys.argv else ["notice"] if "--notice" in sys.argv else ["corner"] if "--corner" in sys.argv else ["files"] if "--files" in sys.argv else [] if "--photo" in sys.argv else ["answer"]
+        modes = ["answer", "menu", "notice", "corner", "files", "picker"] if "--all" in sys.argv else ["picker"] if "--picker" in sys.argv else ["menu"] if "--menu" in sys.argv else ["notice"] if "--notice" in sys.argv else ["corner"] if "--corner" in sys.argv else ["files"] if "--files" in sys.argv else ["notes"] if "--notes" in sys.argv else [] if "--photo" in sys.argv else ["answer"]
         modes += ["photo"] if "--photo" in sys.argv else []
         if "--small" in sys.argv:
             SIZE, modes = "small", ["answer"]

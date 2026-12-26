@@ -49,6 +49,7 @@ Tell the others when their words are transcribed. In many places you have to.
 | **Only your files** | PDF, Word, PowerPoint, Excel, CSV, text and Markdown. Every answer names its source |
 | **Numbers are copied, not written** | The model only points at a number. The app puts in what the document says |
 | **Honest gaps** | If the files don't say it, neither does Cue |
+| **Likely questions** | Before the call, Cue tries what the other side will probably ask and shows where it has no answer. You add a sentence, and it has one |
 | **More on request** | One key for the longer answer, one for "where was I" |
 | **Small and see-through** | One line as wide as its words. The mouse passes through it. Three sizes, four strengths |
 | **On the right screen** | One screen of your choice, or the one you work on. During a call it never goes to a projector by itself |
@@ -74,6 +75,7 @@ Tell the others when their words are transcribed. In many places you have to.
 |------|---------------|
 | The text of the files you add | To DeepInfra, to find the facts in them |
 | What the other side says, as text, with those facts | To DeepInfra, to find the answer |
+| Who the call is with, if you type it under Likely questions | To DeepInfra, with the facts, to find the questions |
 | The sound of the call | Nowhere. It becomes text on your PC and isn't saved |
 | The notes after a call | Nowhere. They stay in Cue's folder until you delete them under Past calls |
 

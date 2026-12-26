@@ -37,10 +37,11 @@
 //                                                         minutes: 0 for no end, 30, 45 or 60. record: true or false
 //              open: { id, begun }                        a call that Cue can go on with: after a restart, and for 10 minutes after End the call
 // { state: "call",    app, screen, minutes, record, trouble }  the page "This call", the same four fields.
-//                                                         trouble: null, "nomic" (there is none), "blocked" (Windows doesn't allow it) or "disk" (under 2 GB free, record is false then)
+//                                                         trouble: null, "nomic" (there is none), "blocked" (Windows doesn't allow it) "disk" (under 2 GB free) or "nomp3" (a Windows without the encoder). With the last two record is false
 // { state: "screens", screens: [{ id, name, main, size, gone }], chosen }  from left to right. name: different for each one, the app numbers equal ones.
 //                                                         size: "1920 × 1080". gone: it was chosen and isn't connected. Before any choice the main screen is the chosen one. chosen: an id, or "follow". The page adds Follow me if there are two or more
 // { state: "time",    left, of }                          left: 5, or 0 for "30 minutes are over". of: the planned minutes
+//                                                         stopped: in sound, if the recording ended before the call: "disk" (nearly full) or "lost" (couldn't be written). bytes: 0 if nothing was saved
 // { state: "record",  what }                              one line: "on", "alone" (on, without the microphone), "off", "disk" (stopped, the disk is nearly full) or "lost" (stopped, it couldn't be written)
 // { state: "sample" }                                     "This is the size", for 3 seconds after a choice in the menu, only if nothing is on the panel
 // { state: "notes",   id, begun, minutes, from, silent, asked, check, sound, past }

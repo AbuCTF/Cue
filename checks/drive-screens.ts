@@ -11,9 +11,12 @@ async function connect(page: string) {
 const menu = await connect("menu.html"), panel = await connect("panel.html");
 const state = () => panel(`document.getElementById("panel").dataset.state`);
 const go = async (to: string) => { await panel(`void __TAURI__.core.invoke("act", { name: "screen", value: ${JSON.stringify(to)} })`); say({ moved: to, state: await state() }); };
-await Bun.sleep(500);
+// Only during the call: another set of screens than the one the panel is on hides it, as it should. The next line brings it back.
+for (let i = 0; i < 600 && (await state()) !== "rest"; i++) await Bun.sleep(100);
 await menu(`void __TAURI__.core.invoke("menu", { what: ${JSON.stringify("test-screens:" + JSON.stringify({ screens: JSON.parse(screens!), front: null }))} })`);
-await Bun.sleep(500);
+await Bun.sleep(900);
+await menu(`void __TAURI__.core.invoke("menu", { what: "back" })`); // shows a hidden panel, never hides one, and before the first answer does nothing else
+await Bun.sleep(600);
 if (how === "stay") await go("s1");
 else {
   for (let i = 0; i < 600 && !["answer", "unknown"].includes(await state()); i++) await Bun.sleep(100);

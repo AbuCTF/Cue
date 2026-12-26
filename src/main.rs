@@ -10,6 +10,7 @@
 mod apps;
 mod awake;
 mod calls;
+mod likely;
 mod clipboard;
 mod document;
 mod facts;
@@ -255,6 +256,10 @@ fn act(app: AppHandle, shared: tauri::State<Arc<Shared>>, name: &str, value: Str
         "facts" => acts.send(Act::Facts(value)),
         "start" => acts.send(Act::Start),
         "past" => acts.send(Act::Past),
+        "likely" => acts.send(Act::Likely),
+        "guess" => acts.send(Act::Guess(value)),
+        "fill" => acts.send(Act::Fill(value)),
+        "drop" => acts.send(Act::Drop(value)),
         "notes" => acts.send(Act::Notes(value)),
         "copy" => acts.send(Act::Copy(value)),
         "keep" => acts.send(Act::Keep(value)),
@@ -567,7 +572,7 @@ impl Shared {
         }
         *self.up.lock().unwrap() = (state.clone(), line);
         let list = matches!(state.as_str(), "listen" | "screens");
-        let typing = matches!(state.as_str(), "key" | "files" | "facts" | "call" | "notes" | "past") || list && self.call.lock().unwrap().is_none();
+        let typing = matches!(state.as_str(), "key" | "files" | "facts" | "call" | "notes" | "past" | "likely") || list && self.call.lock().unwrap().is_none();
         let again = view["again"] == true; // it was covered for a moment
         if let Some(v) = view.as_object_mut() {
             v.remove("again");
@@ -587,7 +592,7 @@ impl Shared {
         }
         if TESTING {
             // The names of the apps on this PC and what is in the files are nobody's business, also not in a test's log.
-            let text = if list || matches!(state.as_str(), "facts" | "call" | "notes" | "past") { format!(r#"{{"state":"{state}"}}"#) } else { view.to_string() };
+            let text = if list || matches!(state.as_str(), "facts" | "call" | "notes" | "past" | "likely") { format!(r#"{{"state":"{state}"}}"#) } else { view.to_string() };
             eprintln!("{:7.2}  {text}", self.begun.elapsed().as_secs_f32());
         }
         if self.panel.typing(typing, list) {

@@ -18,6 +18,7 @@ call:    sound.rs -> speech.rs -> live.rs -> model.rs (prompts/answer.txt) -> fa
 | `src/setup.rs` | Key, files, reading, files that disagree. Ends when Start listening is pressed. Knows nothing about windows |
 | `src/document.rs` | PDF, Word, PowerPoint with notes, Excel, CSV, text and Markdown into parts such as "page 4". Excel numbers and dates look the way Excel shows them |
 | `src/facts.rs` | The fact sheet and every check on what the model writes |
+| `src/likely.rs` | Likely questions before a call. The model that writes them sees one general line and not the files, then each one is asked twice exactly as in a call. A gap means that Cue finds nothing, not that the files have nothing. A sentence of the person's own goes through the same checks as one from a file |
 | `src/live.rs` | The call: sound in, views out. When to ask, when to show, when to clear. Knows nothing about windows |
 | `src/model.rs` | DeepInfra, over HTTPS only. Model `deepseek-ai/DeepSeek-V4.1-Flash-1214`, thinking off |
 | `src/sound.rs` | Records what the PC plays, or only one app (`--app`), as 16 kHz mono. Follows a change of speaker. Stops recording while paused |

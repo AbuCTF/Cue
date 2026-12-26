@@ -25,7 +25,7 @@ export function open(s) {
   if (s.solid != null) solid(s.solid);
   const deaf = s.mode === "listening" && s.deaf;
   $("mode").textContent = s.off ? "Off" : deaf ? "Can’t hear the call" : { setup: "Not listening yet", listening: s.recording ? "Recording" : "Listening", paused: "Paused" }[s.mode];
-  $("detail").textContent = s.off ? "Not listening" : deaf?.app ? `${deaf.app} isn’t open` : s.mode === "setup" ? "Add files, then press Start" : `${!s.minutes ? "Just started" : s.of && s.minutes <= s.of ? `${s.minutes} of ${s.of} minutes` : count(s.minutes, "minute")}, ${s.of && s.minutes > s.of ? `${s.minutes - s.of} over` : count(s.files, "file")}`;
+  $("detail").textContent = s.off ? "Not listening" : deaf?.app ? `${deaf.app} isn’t open` : s.mode === "setup" ? `${s.files ? count(s.files, "file") : "Add files"}, then press Start` : `${!s.minutes ? "Just started" : s.of && s.minutes <= s.of ? `${s.minutes} of ${s.of} minutes` : count(s.minutes, "minute")}, ${s.of && s.minutes > s.of ? `${s.minutes - s.of} over` : count(s.files, "file")}`;
   $("moved").hidden = !s.moved;
   $("pause").textContent = s.mode === "paused" ? "Listen again" : "Pause listening";
   for (const id of ["more", "back", "calls", "pause", "off", "keys"]) $(id).hidden = s.mode === "setup";

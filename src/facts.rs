@@ -75,6 +75,18 @@ fn plain(s: &str) -> String {
     s.replace("**", "").replace('`', "").split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
+/// A PDF can break a line inside "new-to-bank", and the model writes the word in one. Only between letters, so no number and no minus sign is touched.
+fn whole_words(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for part in s.split_inclusive("- ") {
+        if part.starts_with(char::is_alphabetic) && out.strip_suffix("- ").is_some_and(|o| o.ends_with(char::is_alphabetic)) {
+            out.pop();
+        }
+        out += part;
+    }
+    out
+}
+
 /// Every run of digits, with the commas and points inside it.
 fn digits(s: &str) -> Vec<String> {
     let c: Vec<char> = s.chars().collect();
@@ -96,7 +108,7 @@ fn digits(s: &str) -> Vec<String> {
 /// Reads the model's facts for one document. A fact stays only if its quote is in the document
 /// and every number in it is there too.
 pub fn read_facts(reply: &str, file: &str, document: &[Part]) -> (Vec<Fact>, Vec<Dropped>) {
-    let parts: Vec<String> = document.iter().map(|p| plain(&p.text)).collect();
+    let parts: Vec<String> = document.iter().map(|p| whole_words(&plain(&p.text))).collect();
     let text = parts.join(" "); // a quote may run on to the next page
     let known = digits(&text);
     let (mut kept, mut dropped) = (vec![], vec![]);
@@ -106,7 +118,7 @@ pub fn read_facts(reply: &str, file: &str, document: &[Part]) -> (Vec<Fact>, Vec
             drop("not a fact".into(), false);
             continue;
         };
-        let quote = plain(&fact.quote);
+        let quote = whole_words(&plain(&fact.quote));
         // "The document states that there is no trial" is about the file. The panel speaks for the company, so the sentence itself is the fact.
         if about_the_file(&fact.says) && !about_the_file(&fact.quote) {
             fact.says = fact.quote.trim().trim_start_matches(['-', '*', '•', '#', ' ']).replace("**", "");
@@ -958,6 +970,18 @@ impl Sheet {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_word_that_a_pdf_breaks_at_its_hyphen_is_still_found() {
+        let of = |s: &str| whole_words(&plain(s));
+        assert_eq!(of("2,200 new-\nto-bank customers"), "2,200 new-to-bank customers");
+        assert_eq!(of("mass- affluent, multi- \nyear"), of("mass-affluent, multi-year"));
+        // A range over a line break, a dash between two words and a minus sign stay as they are.
+        assert_eq!([of("10-\n20 days"), of("price - not included"), of("- 5% off")], ["10- 20 days", "price - not included", "- 5% off"]);
+        let document = [Part { place: String::new(), text: "It brought over 2,200 new-\nto-bank customers.".into() }];
+        let line = |n: &str| format!(r#"{{"id":"new","says":"It brought over {n} new-to-bank customers.","quote":"over {n} new-to-bank customers"}}"#);
+        assert_eq!((read_facts(&line("2,200"), "a.pdf", &document).0.len(), read_facts(&line("2,300"), "a.pdf", &document).0.len()), (1, 0));
+    }
 
     fn fact(id: &str, says: &str) -> Fact {
         Fact { id: id.into(), says: says.into(), quote: says.into(), file: "deck.md".into(), place: String::new(), asked: None }

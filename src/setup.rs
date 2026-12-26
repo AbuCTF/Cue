@@ -1,6 +1,7 @@
 //! Before the call: the key, the files, and any facts that disagree. Ends when the person presses Start listening.
 
 use crate::calls::{self, Now, OPEN};
+use crate::likely::{self, Likely, OWN};
 use crate::facts::{Fact, can_differ, numbers, read_facts, unique, written};
 use crate::key;
 use crate::model::{Model, lasts};
@@ -56,6 +57,15 @@ pub enum Act {
     GoOn(String),
     /// From the notes of the call that has just ended to the files.
     Done,
+    /// The page with the likely questions.
+    Likely,
+    /// Ask for them. With who the call is with, or empty.
+    Guess(String),
+    Guessed(u32, Result<Vec<Likely>, String>),
+    /// A sentence of the person's own for a question that got no answer: the question, a line break, the sentence.
+    Fill(String),
+    /// Take one of these sentences away again, by its id.
+    Drop(String),
     /// Ten minutes are over since a call ended, or since Cue was started again after a crash.
     Forget,
     /// From the menu.
@@ -118,6 +128,7 @@ pub type Begin = (Arc<Model>, Vec<Fact>, Option<Arc<Now>>);
 enum Page {
     Files,
     Facts,
+    Likely,
     Past,
     /// The notes of a call, and whether they were opened from the list.
     Notes(String, bool),
@@ -130,11 +141,42 @@ enum Open {
     Before(String, Value),
 }
 
+/// The likely questions, for as long as Cue is open or until the files change.
+#[derive(Default)]
+struct Guesses {
+    who: String,
+    round: u32,
+    busy: bool,
+    list: Option<Vec<Likely>>,
+    problem: Option<String>,
+    filled: Vec<String>,
+}
+
+impl Guesses {
+    /// Other files give other answers. Only the line about the other side stays.
+    fn clear(&mut self) {
+        *self = Self { who: std::mem::take(&mut self.who), round: self.round + 1, ..Self::default() };
+    }
+
+    fn view(&self, unfit: Option<(&str, String)>) -> Value {
+        let mut view = json!({ "state": "likely", "who": self.who, "busy": self.busy, "problem": self.problem, "filled": self.filled });
+        if let Some(list) = &self.list {
+            let (gaps, shown): (Vec<_>, Vec<_>) = list.iter().partition(|l| l.line.is_none());
+            (view["gaps"], view["shown"]) = (json!(gaps), json!(shown));
+        }
+        if let Some((question, text)) = unfit {
+            view["unfit"] = json!({ "question": question, "text": text });
+        }
+        view
+    }
+}
+
 /// What the files screen shows besides the files.
 struct Around {
     page: Page,
     open: Option<Open>,
     since: Instant,
+    guesses: Guesses,
 }
 
 impl<F: FnMut(Value)> Setup<F> {
@@ -148,7 +190,7 @@ impl<F: FnMut(Value)> Setup<F> {
         if self.data.join(UNCOMPARED).exists() || !files.is_empty() && !self.data.join(BOTH).exists() {
             check = self.compare(model.as_ref(), &files, &mut round); // without a key it starts once there is one
         }
-        let mut around = Around { page: Page::Files, open: None, since: Instant::now() };
+        let mut around = Around { page: Page::Files, open: None, since: Instant::now(), guesses: Guesses::default() };
         match self.ended.take() {
             Some(now) => {
                 now.end();
@@ -174,7 +216,7 @@ impl<F: FnMut(Value)> Setup<F> {
         for act in rx {
             let page = around.page.clone();
             // Anything else that the person does leads away from these pages.
-            if !matches!(act, Act::Facts(_) | Act::Read { .. } | Act::Compared { .. } | Act::NotPicked(_) | Act::Copy(_) | Act::Keep(_) | Act::Delete(_) | Act::GoOn(_) | Act::Forget | Act::Start) {
+            if !matches!(act, Act::Facts(_) | Act::Read { .. } | Act::Compared { .. } | Act::NotPicked(_) | Act::Copy(_) | Act::Keep(_) | Act::Delete(_) | Act::GoOn(_) | Act::Forget | Act::Start | Act::Guess(_) | Act::Guessed(..) | Act::Fill(_) | Act::Drop(_)) {
                 around.page = Page::Files;
             }
             match act {
@@ -207,6 +249,64 @@ impl<F: FnMut(Value)> Setup<F> {
                         around.page = Page::Past;
                         self.page(&around);
                     }
+                }
+                Act::Likely if everything(&files).is_empty() || files.iter().any(|f| f.facts.is_none()) => self.files(&files, &conflicts, answered, &check, &around),
+                Act::Likely => {
+                    around.page = Page::Likely;
+                    (self.show)(around.guesses.view(None));
+                }
+                Act::Guess(who) => {
+                    let Some(m) = model.clone().filter(|_| !around.guesses.busy && page == Page::Likely) else { continue };
+                    around.guesses.who = who.trim().into();
+                    around.guesses.clear();
+                    around.guesses.busy = true;
+                    let (tx, round, who, facts) = (self.tx.clone(), around.guesses.round, around.guesses.who.clone(), everything(&files));
+                    self.runtime.spawn(async move {
+                        let _ = tx.send(Act::Guessed(round, likely::likely(&m, &facts, &who).await));
+                    });
+                    (self.show)(around.guesses.view(None));
+                }
+                Act::Guessed(round, _) if round != around.guesses.round => {} // the files are others now
+                Act::Guessed(_, result) => {
+                    around.guesses.busy = false;
+                    match result {
+                        Ok(list) => around.guesses.list = Some(list),
+                        Err(e) => around.guesses.problem = Some(e),
+                    }
+                    if around.page == Page::Likely {
+                        (self.show)(around.guesses.view(None));
+                    }
+                }
+                Act::Fill(value) => {
+                    let Some((question, text)) = value.split_once('\n').filter(|_| page == Page::Likely && !around.guesses.busy) else { continue };
+                    let unfit = match likely::own(text, &everything(&files)) {
+                        Err(why) => Some((question, why)),
+                        Ok(fact) => {
+                            match files.iter_mut().find(|f| f.name == OWN) {
+                                Some(f) => f.facts.get_or_insert_default().push(fact),
+                                None => files.push(File { name: OWN.into(), number: 0, facts: Some(vec![fact]), dropped: 0, cut: false, charts: 0, problem: None }),
+                            }
+                            // It is compared with the files like any other fact.
+                            (check, conflicts, answered) = (self.changed(&files, model.as_ref(), &mut round), vec![], 0);
+                            around.guesses.filled.push(question.into());
+                            None
+                        }
+                    };
+                    (self.show)(around.guesses.view(unfit));
+                }
+                Act::Drop(id) => {
+                    let Some(at) = files.iter().position(|f| f.name == OWN) else { continue };
+                    let own = files[at].facts.get_or_insert_default();
+                    own.retain(|f| f.id != id);
+                    if own.is_empty() {
+                        files.remove(at);
+                        around.page = Page::Files;
+                    } else if page == Page::Facts {
+                        (self.show)(facts_view(&files[at]));
+                    }
+                    (check, conflicts, answered) = (self.changed(&files, model.as_ref(), &mut round), vec![], 0);
+                    around.guesses.clear();
+                    self.files(&files, &conflicts, answered, &check, &around);
                 }
                 Act::Forget => {
                     if calls::gone(around.since) + Duration::from_secs(1) >= OPEN {
@@ -277,12 +377,9 @@ impl<F: FnMut(Value)> Setup<F> {
                         }
                         _ => {}
                     }
+                    around.guesses.clear();
                     if files.iter().all(|f| f.facts.is_some()) {
-                        let all = everything(&files);
-                        mark(&self.data, !all.is_empty());
-                        save(&self.data, &all);
-                        save_missing(&self.data, &files);
-                        (check, conflicts, answered) = (self.compare(model.as_ref(), &files, &mut round), vec![], 0);
+                        (check, conflicts, answered) = (self.changed(&files, model.as_ref(), &mut round), vec![], 0);
                     }
                     self.files(&files, &conflicts, answered, &check, &around);
                 }
@@ -340,10 +437,11 @@ impl<F: FnMut(Value)> Setup<F> {
                 Act::Facts(name) => {
                     // A file that is being read, or that couldn't be, has none.
                     let Some(file) = files.iter().find(|f| f.name == name) else { continue };
-                    let Some(facts) = file.facts.as_ref().filter(|f| !f.is_empty()) else { continue };
+                    if file.facts.as_ref().is_none_or(Vec::is_empty) {
+                        continue;
+                    }
                     around.page = Page::Facts;
-                    let list: Vec<Value> = facts.iter().map(|f| json!({ "says": f.says, "place": f.place })).collect();
-                    (self.show)(json!({ "state": "facts", "file": name, "facts": list, "dropped": file.dropped, "cut": file.cut, "charts": file.charts }));
+                    (self.show)(facts_view(file));
                 }
                 Act::Back if matches!(page, Page::Notes(_, true)) => {
                     around.page = Page::Past;
@@ -371,6 +469,15 @@ impl<F: FnMut(Value)> Setup<F> {
             }
         }
         None
+    }
+
+    /// The facts are others now: saves them, and compares all files again.
+    fn changed(&self, files: &[File], model: Option<&Arc<Model>>, round: &mut u32) -> Check {
+        let all = everything(files);
+        mark(&self.data, !all.is_empty());
+        save(&self.data, &all);
+        save_missing(&self.data, files);
+        self.compare(model, files, round)
     }
 
     /// Starts comparing all files. An answer about an older round no longer counts.
@@ -401,6 +508,7 @@ impl<F: FnMut(Value)> Setup<F> {
                 v["past"] = (*past).into();
                 v
             }),
+            Page::Likely => Some(around.guesses.view(None)),
             Page::Files | Page::Facts => None,
         };
         if let Some(view) = view {
@@ -420,7 +528,7 @@ impl<F: FnMut(Value)> Setup<F> {
             json!({ "question": format!("Your files disagree on {}. Which is right?", c.about), "options": options, "both": true, "at": answered + 1, "of": answered + conflicts.len() })
         });
         let failed = if let Check::Failed(why) = check { why.clone() } else { false.into() };
-        (self.show)(json!({ "state": "files", "files": list, "conflict": conflict, "comparing": *check == Check::Running, "failed": failed, "open": around.open() }));
+        (self.show)(json!({ "state": "files", "files": list, "conflict": conflict, "comparing": *check == Check::Running, "failed": failed, "open": around.open(), "likely": !everything(files).is_empty() && files.iter().all(|f| f.facts.is_some()) }));
     }
 }
 
@@ -449,6 +557,18 @@ impl Around {
             None => None,
         }
     }
+}
+
+/// The facts of one file. The person's own sentences can be taken away one by one.
+fn facts_view(file: &File) -> Value {
+    let own = file.name == OWN;
+    let one = |f: &Fact| if own { json!({ "says": f.says, "place": f.place, "id": f.id }) } else { json!({ "says": f.says, "place": f.place }) };
+    let list: Vec<Value> = file.facts.iter().flatten().map(one).collect();
+    let mut view = json!({ "state": "facts", "file": file.name, "facts": list, "dropped": file.dropped, "cut": file.cut, "charts": file.charts });
+    if own {
+        view["own"] = true.into();
+    }
+    view
 }
 
 /// The value that sets this fact apart from the others, or the whole sentence if no single one does.
@@ -1067,6 +1187,25 @@ mod tests {
         assert_eq!(views[1], json!({ "state": "facts", "file": "deck.md", "facts": [{ "says": "We have 138 customers.", "place": "" }], "dropped": 0, "cut": false, "charts": 0 }));
         assert_eq!((&views[2]["files"][0]["facts"], &views[2]["comparing"]), (&json!(2), &json!(true)));
         assert_eq!(views[3]["facts"], json!([{ "says": "We have 141 customers.", "place": "page 4" }, { "says": "It snows.", "place": "" }]));
+    }
+
+    #[test]
+    fn a_gap_is_filled_with_a_sentence_that_can_be_taken_away_again() {
+        let gap = |q: &str, line: Option<&str>| Likely { question: q.into(), line: line.map(str::to_string), source: line.map(|_| "deck".into()) };
+        let list = vec![gap("How long is setup?", None), gap("How many customers?", Some("We have 138."))];
+        let acts = vec![Act::Likely, Act::Guess(" a bank ".into()), Act::Guessed(0, Err("old".into())), Act::Guessed(1, Ok(list)), Act::Fill("How long is setup?\ntwo weeks".into()), Act::Fill("How long is setup?\nSetup takes two weeks.".into()), Act::Facts(OWN.into()), Act::Drop("your_note_1".into())];
+        let (_, views, data) = run_setup("likely", acts);
+        let v: Vec<_> = views.iter().filter(|v| v["state"] == "likely").collect();
+        assert_eq!((v.len(), v[0].get("gaps"), v[1]["busy"].as_bool(), v[1]["who"].as_str()), (5, None, Some(true), Some("a bank")));
+        assert_eq!((v[2]["gaps"][0]["question"].as_str(), v[2]["shown"][0]["line"].as_str()), (Some("How long is setup?"), Some("We have 138.")));
+        assert!(v[3]["unfit"]["question"] == "How long is setup?" && v[3]["filled"] == json!([]));
+        assert!(v[4].get("unfit").is_none() && v[4]["filled"] == json!(["How long is setup?"]));
+        let own = views.iter().find(|v| v["state"] == "facts").unwrap();
+        assert_eq!((&own["own"], &own["facts"]), (&json!(true), &json!([{ "says": "Setup takes two weeks.", "place": "", "id": "your_note_1" }])));
+        let end = views.last().unwrap();
+        assert_eq!(end["likely"], true);
+        assert_eq!((end["state"].as_str(), end["files"].as_array().unwrap().len()), (Some("files"), 1));
+        assert!(!std::fs::read_to_string(data.join("facts.json")).unwrap().contains("two weeks"));
     }
 
     #[test]

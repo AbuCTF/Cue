@@ -168,3 +168,4 @@
 .light .foot .quiet { min-height: calc(28 * var(--u)); margin-left: calc(6 * var(--u)); padding: 0 calc(22 * var(--u)) 0 calc(10 * var(--u)); position: relative; background: none; font-weight: 400; color: var(--ink); } .light .foot .quiet:hover { background: var(--fill); }
 .light .quiet::after { content: ""; position: absolute; right: calc(10 * var(--u)); top: 50%; width: calc(6 * var(--u)); height: calc(6 * var(--u)); border: solid var(--soft); border-width: 1.5px 1.5px 0 0; transform: translateY(-50%) rotate(45deg); }
 .light .src-name { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.light .why + .foot { margin-top: calc(4 * var(--u)); }
