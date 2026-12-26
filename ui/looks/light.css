@@ -10,7 +10,7 @@
 .light section { --over: calc((var(--line) - var(--tight)) / 2); --above: calc((var(--line) - var(--wrap)) / 2); }
 .light[data-state="rest"] { border-radius: 0 0 2px 2px; background: rgb(var(--c) / .8); box-shadow: inset 0 0 0 1px rgb(20 24 27 / .35); }
 /* What is read and clicked before a call hides more than what is glanced at during one. */
-.light:is([data-state="key"], [data-state="files"], [data-state="facts"], [data-state="call"], [data-state="listen"], [data-state="screens"], [data-state="notes"], [data-state="past"], [data-state="keys"]) { --a: min(.985, .84 + .16 * var(--solid)); border-radius: 0 0 11px 11px; }
+.light:is([data-state="key"], [data-state="files"], [data-state="facts"], [data-state="call"], [data-state="listen"], [data-state="screens"], [data-state="notes"], [data-state="past"], [data-state="likely"], [data-state="keys"]) { --a: min(.985, .84 + .16 * var(--solid)); border-radius: 0 0 11px 11px; }
 
 /* As big as its words. A quiet zone right around the letters keeps the page behind them away. */
 .light section { position: absolute; left: 50%; top: 0; transform: translateX(-50%); width: max-content; padding: 0 .8em; font-size: var(--size); white-space: nowrap; overflow-wrap: break-word; text-shadow: 0 0 2px rgb(var(--c) / .8), 0 0 5px rgb(var(--c) / .7); }
@@ -20,7 +20,7 @@
 .light .bar > * + *::before { content: ""; display: inline-block; flex: none; align-self: center; width: 1px; height: .65em; margin: 0 .6em; vertical-align: -.1em; background: rgb(20 24 27 / .4); }
 /* What is only looked at gets smaller too, but never below 12px. */
 /* Small lines are read at a glance and over anything, so they are only a little lighter than the answer. Setting up happens in peace: there Small is as large as Medium. */
-.light section:not(.key, .files, .facts, .call, .listen, .screens, .notes, .past, .keys) { --soft: #1d2428; --flag: #7c160c; }
+.light section:not(.key, .files, .facts, .call, .listen, .screens, .notes, .past, .likely, .keys) { --soft: #1d2428; --flag: #7c160c; }
 .light :is(.src, .of, .lab) { font-size: max(.65em, 12.5px); color: var(--soft); } .light :is(.src, .of) { display: flex; min-width: 0; } .light .of > .src { font-size: 1em; }
 .light :is(.side, .next, .detail, .flag) { font-size: max(.75em, 13px); color: var(--soft); } .light .flag { color: var(--flag); }
 .light .bar > :not(.big) { line-height: inherit; }
@@ -59,8 +59,8 @@
 .light .one ol { padding: 0; } .light .one .was { display: block; padding: 0; line-height: var(--line); }
 
 /* Setup and shortcuts */
-.light section:is(.key, .files, .facts, .call, .listen, .screens, .notes, .past, .keys) .flag { font-size: calc(15 * var(--u)); }
-.light section:is(.key, .files, .facts, .call, .listen, .screens, .notes, .past) { width: var(--wide); padding: calc(14 * var(--u)) calc(22 * var(--u)) calc(18 * var(--u)); white-space: normal; }
+.light section:is(.key, .files, .facts, .call, .listen, .screens, .notes, .past, .likely, .keys) .flag { font-size: calc(15 * var(--u)); }
+.light section:is(.key, .files, .facts, .call, .listen, .screens, .notes, .past, .likely) { width: var(--wide); padding: calc(14 * var(--u)) calc(22 * var(--u)) calc(18 * var(--u)); white-space: normal; }
 .light section.keys { width: min(calc(430 * var(--u)), var(--room, calc(430 * var(--u)))); padding: calc(14 * var(--u)) calc(22 * var(--u)) calc(10 * var(--u)); }
 .light h2 { font-size: calc(20 * var(--u)); line-height: calc(28 * var(--u)); font-weight: 500; }
 .light label { display: block; margin-top: 2px; font-size: calc(15 * var(--u)); line-height: calc(22 * var(--u)); color: var(--soft); text-wrap: pretty; }
@@ -159,3 +159,12 @@
 .light .part li > .note { display: block; width: calc(100% + 18 * var(--u)); min-height: 0; margin-inline: calc(-10 * var(--u)) calc(-8 * var(--u)); padding: calc(6 * var(--u)) calc(10 * var(--u)); background: none; color: var(--ink); font-size: calc(16 * var(--u)); line-height: calc(22 * var(--u)); font-weight: 400; text-align: left; white-space: normal; overflow-wrap: anywhere; text-wrap: pretty; }
 .light .part li > .note:hover { background: var(--fill); } .light .part .note:focus-visible { outline-offset: -2px; } .light .note small { display: block; font-size: calc(15 * var(--u)); line-height: calc(21 * var(--u)); } .light .note small[hidden] { display: none; }
 .light .hint .flag { font-size: inherit; }
+/* A long question shows two lines and ends with "…". Pressing it shows all of it. */
+.light .note .text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } .light .note[aria-expanded="true"] .text { display: block; }
+
+/* Likely questions */
+.light .part li > .note:is(div) { background: none; } .light .note + .answer { width: 100%; padding: 0 0 calc(8 * var(--u)); } .light .answer[hidden] { display: none; } .light .answer .field { margin-top: 0; } .light .answer .flag { padding-top: calc(4 * var(--u)); }
+.light .part li.gap { display: block; }
+.light .foot .quiet { min-height: calc(28 * var(--u)); margin-left: calc(6 * var(--u)); padding: 0 calc(22 * var(--u)) 0 calc(10 * var(--u)); position: relative; background: none; font-weight: 400; color: var(--ink); } .light .foot .quiet:hover { background: var(--fill); }
+.light .quiet::after { content: ""; position: absolute; right: calc(10 * var(--u)); top: 50%; width: calc(6 * var(--u)); height: calc(6 * var(--u)); border: solid var(--soft); border-width: 1.5px 1.5px 0 0; transform: translateY(-50%) rotate(45deg); }
+.light .src-name { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }

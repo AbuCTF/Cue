@@ -4,7 +4,7 @@ use crate::screens::{Screen, copied, monitor_behind, pick_screen, screens};
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{COLORREF, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WAIT_ABANDONED, WAIT_OBJECT_0, WPARAM};
@@ -564,6 +564,13 @@ pub fn watch(panel: &Panel, menu: &Menu) {
     }
 }
 
+static ENDING: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+
+/// What is still to be saved when Windows shuts down. It has to be quick, and runs on the window's own thread.
+pub fn before_windows_ends(save: impl Fn() + Send + Sync + 'static) {
+    let _ = ENDING.set(Box::new(save));
+}
+
 /// For the panel, and for the menu, which has no state.
 unsafe extern "system" fn on_message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, id: usize, state: usize) -> LRESULT {
     // SAFETY: Windows passes a valid window on its own thread, and `state` is what `Panel::new` gave it, or 0.
@@ -587,6 +594,12 @@ unsafe extern "system" fn on_message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             }
             // It can come twice for one sleep: at first by itself, and again once somebody touches the PC.
             WM_POWERBROADCAST if state != 0 && [PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND].contains(&(wp.0 as u32)) && !waking() => wake_up(),
+            // Windows shuts down, or the person signs out. Cue can be ended any moment after this returns.
+            WM_ENDSESSION if state != 0 && wp.0 != 0 => {
+                if let Some(save) = ENDING.get() {
+                    save();
+                }
+            }
             // The display's scaling was changed. Tauri picks a size of its own, and once it is done the panel is placed again.
             WM_DPICHANGED if state != 0 => _ = PostMessageW(Some(hwnd), PLACE, WPARAM(0), LPARAM(0)),
             WM_NCDESTROY => _ = RemoveWindowSubclass(hwnd, Some(on_message), id),
@@ -930,6 +943,12 @@ fn moved(then: &Option<String>, now: &Option<String>, changed: bool) -> bool {
 /// For tests, which must not touch the displays: act as if Windows said that they are duplicated, or that the main monitor is another one.
 static PRETEND_COPIED: AtomicBool = AtomicBool::new(false);
 static PRETEND_MOVED: AtomicBool = AtomicBool::new(false);
+
+/// For a test: as if the PC were being shut down.
+pub fn pretend_ending(panel: &Panel) {
+    // SAFETY: a plain call on a window this app owns. The same message that Windows sends.
+    let _ = unsafe { SendNotifyMessageW(panel.hwnd(), WM_ENDSESSION, WPARAM(1), LPARAM(0)) };
+}
 
 /// Tells the panel what Windows tells every window when the PC wakes up.
 pub fn pretend_woke(panel: &Panel) {

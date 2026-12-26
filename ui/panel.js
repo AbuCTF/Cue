@@ -43,20 +43,19 @@
 // { state: "time",    left, of }                          left: 5, or 0 for "30 minutes are over". of: the planned minutes
 // { state: "record",  what }                              one line: "on", "alone" (on, without the microphone), "off", "disk" (stopped, the disk is nearly full) or "lost" (stopped, it couldn't be written)
 // { state: "sample" }                                     "This is the size", for 3 seconds after a choice in the menu, only if nothing is on the panel
-// { state: "notes",   id, begun, minutes, only, from, busy, silent, problem, again, asked, check, promised, next, sound, past }
+// { state: "notes",   id, begun, minutes, from, silent, asked, check, sound, past }
 //                                                         begun: local time as "2026-12-26 14:02", everywhere. The page writes "Today, 14:02"
-//                                                         only: true if only the other side was heard. from: "14:31" if Cue was restarted, the notes begin there
-//                                                         busy: true while promised and next are still being made. silent: true if nothing was heard. problem: a text, why promised and next are missing.
-//                                                         again: true if trying again can work. asked and check are there at once, also while busy and with a problem
-//                                                         asked: [{ at, text, quote, shown, source }], check, next: [{ at, text, quote }], promised: [{ at, text, quote, who, by }]
-//                                                         shown: what the panel said. who: "you" or "them". by: "by Friday", or empty. at: "14:05"
-//                                                         said: true on an item whose text is what was really said, it gets quotation marks. quote can be left out
-//                                                         earlier: [{ at, quote }] on a promise that replaced an older one
+//                                                         from: "14:31" if Cue was restarted after a crash, the notes begin there. silent: true if nothing was heard
+//                                                         asked, check: [{ at, text, quote, shown, source }]. at: "14:05". quote: all that was heard. shown: what the panel said
 //                                                         sound: null, or { bytes, days, keep }, days: until it is deleted. past: true if it was opened from Past calls
+// { state: "likely",  who, busy, problem, gaps, shown, filled, unfit }  questions they could ask, before a call. gaps: [{ question }], shown: [{ question, line, source }], both missing before the first press
+//                                                         filled: questions that have the person's own sentence now. unfit: { question, text, problem } a sentence that can't be used
+//                                                         "files" with likely: true has the way in. "facts" with own: true is the file with these sentences: each fact has an id and can be removed
 // { state: "past",    calls: [{ id, begun, minutes, size, recorded, keep, notes }] }  the newest first. size: in bytes, all of it. notes: false if there are none
 //
 // Buttons, new: "call" (open This call), "screens" (open that list), "screen" (an id, or "follow"), "length" ("0", "30", "45", "60"), "record" ("on", "off"),
-// "goon" (with the id), "past" (open Past calls), "notes" (an id, open its notes), "remake", "copy", "play", "keep", "delete" (each with an id), "done" (from the notes to the files).
+// "goon" (with the id), "past" (open Past calls), "notes" (an id, open its notes), "copy", "play", "keep", "delete" (each with an id), "done" (from the notes to the files).
+// "likely" (open it), "guess" (with who it is with, or empty), "fill" (the question, a line break, the sentence), "drop" (the id of a sentence of one's own).
 // "delete" comes after the second press only, the page asks for that itself. "back" goes to where the list or page was opened from.
 // Any view can have moved, if the panel comes from another screen with it: a number that counts up. Then it is there at once, and nothing of the old one is left.
 // "size" brings the number of the last move that is drawn, so the app knows when the old text is gone.
@@ -80,7 +79,7 @@ let seen = 0; // the last move that is drawn
 let shown = "", layer = null, tell = () => {}, line = "", also = "", last = null, open = [0, 0], timer = 0; // open: the size the window has now
 
 /** Set up before or after a call. They change in place, and a new size counts at once. */
-const CALM = ["files", "key", "facts", "call", "listen", "screens", "notes", "past"];
+const CALM = ["files", "key", "facts", "call", "listen", "screens", "notes", "past", "likely"];
 let size = "small"; // for the next view. What is being read keeps its own
 
 export function show(view) {
@@ -174,6 +173,7 @@ if (app) {
 // "facts" (with a file name, opens its facts), "listen" (open the list of apps), "app" (with its id, or empty for everything), "screens" (open the list of monitors),
 // "screen" (with its id), "back" (from any list).
 panel.addEventListener("click", (e) => {
+  if (e.target.closest("[aria-expanded]")) return again(); // a line opened or closed itself, so the panel is higher or lower now
   const b = e.target.closest("[data-act]");
   if (!b || b.disabled || e.detail > 1) return; // a double click counts once, or it would also press what comes next
   const input = b.parentElement.querySelector("input");
@@ -186,8 +186,9 @@ panel.addEventListener("click", (e) => {
     return;
   }
   if (b.dataset.act === "copy") { b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 2000); }
-  app?.core.invoke("act", { name: b.dataset.act, value: b.dataset.value ?? input?.value ?? "" });
-  if (input) input.value = "";
+  if (b.dataset.about && !input.value.trim()) return input.focus();
+  app?.core.invoke("act", { name: b.dataset.act, value: b.dataset.value ?? (b.dataset.about ? `${b.dataset.about}\n` : "") + (input?.value ?? "") });
+  if (input && b.dataset.act === "key") input.value = ""; // it is kept nowhere
 });
 panel.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && e.repeat) return e.preventDefault(); // a key held down presses once

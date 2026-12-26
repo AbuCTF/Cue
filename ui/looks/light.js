@@ -144,27 +144,22 @@ const full = {
       ...v.screens.map((s) => choice("screen", s.id, s.name, s.gone ? "Not connected" : `${s.main ? "Main screen, " : ""}${s.size}`, s.id === v.chosen))),
   ],
   notes: (v) => {
-    // What is left to do comes first, what was asked last: that list can be long. Pressing a line shows what was really said.
-    const bare = (t) => t.replace(/\.$/, ""), line = (x, small) => {
-      const b = node("button", "note", node("span", "", x.said ? `“${x.text}”` : x.text), small && node("small", "", bare(small))), said = x.quote && x.quote !== x.text ? `“${bare(x.quote)}”` : "";
+    // What is left to do comes first, what was asked last: that list can be long. The questions are as they were heard, only with a capital. Two lines of each, and all of it when it is pressed.
+    const line = (x) => {
+      const more = node("small", "", x.at), b = node("button", "note", node("span", "text", (x.quote || x.text).replace(/^\p{Ll}/u, (c) => c.toUpperCase())), x.answer && node("small", "", x.answer.replace(/\.$/, "")), more);
       b.type = "button";
       b.ariaExpanded = "false";
-      const more = node("small", "said", [[said, x.at].filter(Boolean).join(", "), ...(x.earlier ?? []).map((y) => `Before that: “${y.quote}”, ${y.at}`)].join("\n"));
       more.hidden = true;
-      b.append(more);
       b.addEventListener("click", () => { more.hidden = !more.hidden; b.ariaExpanded = String(!more.hidden); });
       return node("li", "", b);
     };
-    const part = (name, title, list, small = () => "") => (list?.length ? node("div", `part ${name}`, node("h3", "", title), node("ul", "", ...list.map((x) => line(x, small(x))))) : null);
-    const parts = [part("check", "To check", v.check), part("promised", "Promised", v.promised, (x) => [x.who === "you" ? "You" : "They", x.by].filter(Boolean).join(", ")), part("next", "Next", v.next),
-      part("asked", "They asked", v.asked, (x) => x.shown)].filter(Boolean);
-    const nothing = v.silent ? "Nothing was heard, so there are no notes" : !parts.length && !v.busy && !v.problem ? "There was nothing to note" : "";
+    const part = (name, title, list) => (list?.length ? node("div", `part ${name}`, node("h3", "", title), node("ul", "", ...list.map(line))) : null);
+    const parts = [part("check", "To check", v.check), part("asked", "They asked", v.asked?.map((x) => ({ ...x, answer: x.shown })))].filter(Boolean);
+    const nothing = v.silent ? "Nothing was heard, so there are no notes" : !parts.length ? "Cue heard no questions" : "";
     return [
-      node("div", "head", node("h2", "", when(v.begun), " ", node("small", "", many(v.minutes, "minute"))), node("div", "", parts.length && !v.busy ? button("copy", v.id, "", "Copy") : null, v.past ? button("back", null, "", "Back") : button("done", null, "go", "Done"))),
-      nothing || v.busy || v.from ? node("p", "hint", [v.from && `From ${v.from}, Cue was restarted`, v.busy && "Still looking for promises. All of it is kept in Past calls", nothing].filter(Boolean).join("\n")) : null,
+      node("div", "head", node("h2", "", when(v.begun), " ", node("small", "", many(v.minutes, "minute"))), node("div", "", parts.length ? button("copy", v.id, "", "Copy") : null, v.past ? button("back", null, "", "Back") : button("done", null, "go", "Done"))),
+      nothing || v.from ? node("p", "hint", [v.from && `From ${v.from}, Cue was restarted`, nothing].filter(Boolean).join("\n")) : null,
       parts.length ? Object.assign(node("div", "body", ...parts), { tabIndex: 0, ariaLabel: "Notes" }) : null, // the arrow keys move it
-      v.problem ? node("div", "foot", node("span", "flag", v.problem), v.again && button("remake", v.id, "", "Try again")) : null,
-      v.only && parts.length && !v.busy ? node("p", "hint", "Only the others were heard, so your promises aren’t here") : null,
       v.sound ? node("div", "foot", node("span", "", `Recording, ${heavy(v.sound.bytes)}, ${v.sound.keep ? "kept" : `deleted in ${many(v.sound.days, "day")}`}`), node("div", "", button("keep", v.id, "", v.sound.keep ? "Don’t keep" : "Keep"), button("play", v.id, "", "Open"))) : null,
     ];
   },
@@ -183,11 +178,11 @@ const full = {
   },
   facts: (v) => {
     const all = v.facts.length === 1 ? "1 fact" : `${v.facts.length} facts`;
-    const list = node("ul", "", ...v.facts.map((f) => node("li", "", node("span", "", f.says), f.place && node("small", "", f.place))));
+    const list = node("ul", "", ...v.facts.map((f) => node("li", "", node("span", "", f.says), f.place && node("small", "", f.place), v.own && Object.assign(button("drop", f.id, "remove", "Remove"), { ariaLabel: `Remove: ${f.says}` }))));
     const rows = [...list.children], texts = v.facts.map((f) => plain(`${f.says} ${f.place ?? ""}`));
     const none = node("li", "none"), number = node("output", "", all), input = node("input");
     const known = gaps(v).join(", ").replace(/^(\d+) left/, (_, n) => `${many(+n, "fact")} left`).replace(/^n/, "N");
-    const hint = node("p", "hint", known ? node("span", v.cut || v.dropped ? "flag" : "", known) : "Cue can miss facts in a file, and then it doesn’t know them", "\nIf a fact is missing here, write it in a text file and add that");
+    const hint = v.own ? node("p", "hint", "Your own answers. Cue uses them like the facts of any file") : node("p", "hint", known ? node("span", v.cut || v.dropped ? "flag" : "", known) : "Cue can miss facts in a file, and then it doesn’t know them", "\nIf a fact is missing here, write it in a text file and add that");
     none.hidden = true;
     list.append(none);
     Object.assign(list, { tabIndex: 0, ariaLabel: "Facts" }); // the arrow keys move it
@@ -214,6 +209,31 @@ const full = {
       hint,
     ];
   },
+  likely: (v) => {
+    const who = Object.assign(node("input"), { type: "search", id: "who", autocomplete: "off", spellcheck: false, value: v.who ?? "", placeholder: "Who is it with? Can stay empty", ariaLabel: "Who is it with?" });
+    const ask = button("guess", null, "", v.gaps || v.shown ? "Again" : "Find questions");
+    ask.disabled = !!v.busy;
+    // Pressing a question that Cue can't answer opens a line for the answer.
+    const gap = (g) => {
+      const wrong = v.unfit?.question === g.question ? v.unfit : null, done = v.filled?.includes(g.question);
+      const b = node("button", "note", node("span", "", g.question), done && node("small", "", "Added to Your notes"));
+      if (done) return node("li", "", node("div", "note", ...b.childNodes));
+      const input = Object.assign(node("input"), { type: "search", autocomplete: "off", spellcheck: false, value: wrong?.text ?? "", placeholder: "Your answer, in a whole sentence", ariaLabel: `Your answer to: ${g.question}` }), save = button("fill", null, "", "Add");
+      save.dataset.about = g.question;
+      const box = node("div", "answer", node("div", "field", input, save), wrong && node("p", "flag", wrong.problem || "Write a whole sentence, such as: Our notice period is 90 days"));
+      b.type = "button";
+      const open = (on) => { box.hidden = !on; b.ariaExpanded = String(on); };
+      open(!!wrong);
+      b.addEventListener("click", () => { open(box.hidden); if (!box.hidden) input.focus(); });
+      return node("li", "gap", b, box);
+    };
+    const part = (name, title, list, row) => (list?.length ? node("div", `part ${name}`, node("h3", "", title), node("ul", "", ...list.map(row))) : null);
+    const parts = [part("gaps", "Cue found nothing on this", v.gaps, gap), part("shown", "What Cue would show", v.shown, (s) => node("li", "", node("div", "note", node("span", "", s.question), node("small", "", `${s.line.replace(/\.$/, "")}, `, node("span", "src-name", s.source)))))].filter(Boolean);
+    const say = v.busy ? "Asking twelve questions, a few seconds" : v.problem ? "" : !v.gaps && !v.shown ? "Cue tries twelve questions they could ask, and shows which ones your files can’t answer" : !v.gaps?.length ? "Cue found an answer to all of them" : "";
+    return [node("div", "head", node("h2", "", "Likely questions"), button("back", null, "", "Back")), node("div", "field", who, ask),
+      v.problem && !v.busy ? node("p", "hint", node("span", "flag", v.problem)) : say ? node("p", "hint", say) : null,
+      parts.length ? Object.assign(node("div", "body", ...parts), { tabIndex: 0, ariaLabel: "Questions" }) : null];
+  },
   key: (v) => {
     const input = node("input");
     Object.assign(input, { type: "password", id: "key", autocomplete: "off", spellcheck: false, placeholder: "DeepInfra key" });
@@ -238,7 +258,7 @@ const full = {
       v.open && !v.conflict ? node("div", "from", node("p", "", `The call from ${clock(v.open.begun)}`), button("goon", v.open.id, "", "Go on")) : null,
       v.taken?.length && !v.conflict && !v.failed ? node("p", "taken", `${several(v.taken)} ${v.taken.length > 1 ? "are" : "is"} taken. Use Cue’s icon by the clock.`) : null,
       v.failed && v.files.length && !reading && !v.comparing ? node("div", "foot", node("span", "flag", v.failed === true ? "Couldn’t compare your files" : v.failed), node("div", "", button("compare", null, "", "Try again"), start)) :
-      node("div", "foot", node("span", ready && missing ? "flag" : "", !v.files.length ? "Cue answers only from what you add" : ready ? sum(v.files) : v.conflict ? (v.conflict.of > 1 ? `Question ${v.conflict.at} of ${v.conflict.of}` : "Pick one to go on") : v.comparing ? "Comparing your files" : reading ? "Reading your files" : "Nothing to use in these files"), v.conflict?.both ? node("div", "", button("pick", "", "", v.conflict.options.length > 2 ? "All are right" : "Both are right"), start) : start),
+      node("div", "foot", node("span", ready && missing ? "flag" : "", !v.files.length ? "Cue answers only from what you add" : ready ? sum(v.files) : v.conflict ? (v.conflict.of > 1 ? `Question ${v.conflict.at} of ${v.conflict.of}` : "Pick one to go on") : v.comparing ? "Comparing your files" : reading ? "Reading your files" : "Nothing to use in these files", ready && v.likely && button("likely", null, "quiet", "Likely questions")), v.conflict?.both ? node("div", "", button("pick", "", "", v.conflict.options.length > 2 ? "All are right" : "Both are right"), start) : start),
     ];
   },
   keys: (v) => [node("h2", "", "Shortcuts"), node("ul", "", ...v.keys.map((k) => node("li", "", node("span", "", k.does), k.taken ? node("span", "flag", "Taken, use Cue’s menu") : node("kbd", "", k.keys))))],
@@ -270,23 +290,22 @@ let waits = false; // the keyboard was on a button that is gone
 export function keep(from, to) {
   const [a, b] = [from, to].map((x) => (x.matches(".files, .past") ? x.querySelector("ul") : null));
   if (a && b) b.scrollTop = b.children.length > a.children.length ? b.scrollHeight : a.scrollTop;
-  // The notes go on growing while they are made. What is being read stays where it is.
   const [c, d] = [from, to].map((x) => x.querySelector(":scope > .body"));
-  if (c && d) { const top = (x) => x.querySelector(".asked")?.offsetTop ?? 0; d.scrollTop = c.scrollTop && c.scrollTop >= top(c) - 40 ? c.scrollTop + top(d) - top(c) : c.scrollTop; }
+  if (c && d) d.scrollTop = c.scrollTop;
   // The keyboard stays on the same button. If that one is gone, it moves to the one that took its place.
   // While Cue compares, nothing has it, so that Enter does nothing. Then the next question, Try again or Start gets it.
   const on = document.activeElement, here = from.contains(on);
   if (!here && !waits) return;
   // A page that opens has the keyboard on what is chosen there. Back has it on the button that opened the page.
   if (here && !from.matches(`.${to.classList[0]}`)) {
-    const first = { facts: ["input"], listen: ["[aria-current]"], screens: ["[aria-current]", "li button"], call: ["li button"], past: ["li button", ".head button"], notes: [".head .go", ".head [data-act=back]"] }[to.classList[0]];
+    const first = { facts: ["input"], likely: ["input"], listen: ["[aria-current]"], screens: ["[aria-current]", "li button"], call: ["li button"], past: ["li button", ".head button"], notes: [".head .go", ".head [data-act=back]"] }[to.classList[0]];
     const opener = [...to.querySelectorAll(`[data-act=${from.classList[0]}]`)].find((x) => (x.dataset.value ?? "") === from.dataset.of);
     const goal = opener ?? first?.map((x) => to.querySelector(x)).find(Boolean);
     if (goal) return goal.focus();
   }
   const [was, now] = [from, to].map((x) => [...x.querySelectorAll("button, input")]);
   const free = now.filter((x) => !x.disabled), next = now[was.indexOf(on)];
-  const same = here ? free.find((x) => x.id === on.id && x.dataset.act === on.dataset.act && x.dataset.value === on.dataset.value) : null;
+  const same = here && (on.id || on.dataset.act) ? free.find((x) => x.id === on.id && ["act", "value", "about"].every((k) => x.dataset[k] === on.dataset[k])) : null;
   const near = here && (on.matches(".remove") || !to.matches(".files")); // or Enter pressed twice could take a file out
   const goal = same ?? (near ? (next?.disabled ? null : next) ?? free.at(-1) : to.querySelector(".conflict button, .foot button:enabled"));
   waits = !goal && to.matches(".files");
@@ -294,7 +313,7 @@ export function keep(from, to) {
 }
 
 /** The one sentence that a screen reader says when the view changes. */
-const SPOKEN = { files: ".conflict > .flag, .foot > span", key: "label", unknown: ".flag, .big", lost: ".lab, .big, .next", more: "[data-place=now] .big", keys: "h2", listen: "h2", screens: "h2", call: "h2", notes: "h2, .hint, .flag", past: "h2", facts: "h2, .hint" };
+const SPOKEN = { files: ".conflict > .flag, .foot > span", likely: "h2, .hint", key: "label", unknown: ".flag, .big", lost: ".lab, .big, .next", more: "[data-place=now] .big", keys: "h2", listen: "h2", screens: "h2", call: "h2", notes: "h2, .hint", past: "h2", facts: "h2, .hint" };
 export const spoken = (layer, view) => [...layer.querySelectorAll((SPOKEN[view.state] ?? ".big, .q, .side, .detail"))].map((x) => x.textContent.trim()).join(". ").replace(/([.?!])\. /g, "$1 ");
 
 /** Makes the panel as big as its words and returns the size the window needs. A long line wraps. It is never cut and never gets smaller. */

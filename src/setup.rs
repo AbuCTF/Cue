@@ -1,5 +1,6 @@
 //! Before the call: the key, the files, and any facts that disagree. Ends when the person presses Start listening.
 
+use crate::calls::{self, Now, OPEN};
 use crate::facts::{Fact, can_differ, numbers, read_facts, unique, written};
 use crate::key;
 use crate::model::{Model, lasts};
@@ -8,7 +9,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// An empty file next to the facts while they are not compared yet, or a conflict is open. It goes only after a round without one. So closing Cue doesn't skip the comparison.
 const UNCOMPARED: &str = "uncompared";
@@ -45,6 +46,18 @@ pub enum Act {
     /// The fact that is right. Empty: all of them are, so nothing is taken away.
     Pick(String),
     Start,
+    /// The list of past calls.
+    Past,
+    /// The notes of one of them. This and the next ones come with the id of the call.
+    Notes(String),
+    Copy(String),
+    Keep(String),
+    Delete(String),
+    GoOn(String),
+    /// From the notes of the call that has just ended to the files.
+    Done,
+    /// Ten minutes are over since a call ended, or since Cue was started again after a crash.
+    Forget,
     /// From the menu.
     Files,
     ChangeKey,
@@ -92,13 +105,41 @@ pub struct Setup<F: FnMut(Value)> {
     pub runtime: tokio::runtime::Handle,
     pub tx: mpsc::Sender<Act>,
     pub show: F,
-    /// The facts of one file are on the panel. What happens to the files meanwhile shows once the person goes back.
-    pub looking: bool,
+    /// The call that has just ended.
+    pub ended: Option<Arc<Now>>,
+    pub copy: fn(&str) -> bool,
+}
+
+/// What a call begins with, and the call that goes on, if it isn't a new one.
+pub type Begin = (Arc<Model>, Vec<Fact>, Option<Arc<Now>>);
+
+/// What is on the panel in place of the files. What happens to the files meanwhile shows once the person goes back.
+#[derive(Clone, PartialEq)]
+enum Page {
+    Files,
+    Facts,
+    Past,
+    /// The notes of a call, and whether they were opened from the list.
+    Notes(String, bool),
+}
+
+/// A call that can go on.
+enum Open {
+    Ended(Arc<Now>),
+    /// Cue has been closed since, or crashed. With its id and what the files screen shows.
+    Before(String, Value),
+}
+
+/// What the files screen shows besides the files.
+struct Around {
+    page: Page,
+    open: Option<Open>,
+    since: Instant,
 }
 
 impl<F: FnMut(Value)> Setup<F> {
     /// None if the app is closing.
-    pub fn run(mut self, rx: &mpsc::Receiver<Act>, given: Option<String>) -> Option<(Arc<Model>, Vec<Fact>)> {
+    pub fn run(mut self, rx: &mpsc::Receiver<Act>, given: Option<String>) -> Option<Begin> {
         let saved = given.or_else(|| key::load(&self.data.join("key")));
         let mut model = saved.and_then(|k| Model::new(k).ok());
         let mut files = open_saved(&self.data.join("facts.json"));
@@ -107,14 +148,76 @@ impl<F: FnMut(Value)> Setup<F> {
         if self.data.join(UNCOMPARED).exists() || !files.is_empty() && !self.data.join(BOTH).exists() {
             check = self.compare(model.as_ref(), &files, &mut round); // without a key it starts once there is one
         }
+        let mut around = Around { page: Page::Files, open: None, since: Instant::now() };
+        match self.ended.take() {
+            Some(now) => {
+                now.end();
+                if !now.short() {
+                    around.page = Page::Notes(now.id.clone(), false);
+                    around.open = Some(Open::Ended(now));
+                }
+            }
+            None => around.open = calls::last(&self.data).map(|c| Open::Before(c["id"].as_str().unwrap_or_default().into(), c)),
+        }
+        if around.open.is_some() {
+            let tx = self.tx.clone();
+            self.runtime.spawn(async move {
+                tokio::time::sleep(calls::wait(OPEN)).await;
+                let _ = tx.send(Act::Forget);
+            });
+        }
         match &model {
-            Some(_) => self.files(&files, &conflicts, answered, &check),
+            Some(_) if around.page != Page::Files => self.page(&around),
+            Some(_) => self.files(&files, &conflicts, answered, &check, &around),
             None => (self.show)(json!({ "state": "key" })),
         }
         for act in rx {
-            let looked = self.looking;
-            self.looking &= matches!(act, Act::Facts(_) | Act::Read { .. } | Act::Compared { .. } | Act::NotPicked(_));
+            let page = around.page.clone();
+            // Anything else that the person does leads away from these pages.
+            if !matches!(act, Act::Facts(_) | Act::Read { .. } | Act::Compared { .. } | Act::NotPicked(_) | Act::Copy(_) | Act::Keep(_) | Act::Delete(_) | Act::GoOn(_) | Act::Forget | Act::Start) {
+                around.page = Page::Files;
+            }
             match act {
+                Act::Past => {
+                    around.page = Page::Past;
+                    self.page(&around);
+                }
+                Act::Notes(id) => {
+                    around.page = Page::Notes(id, true);
+                    self.page(&around);
+                }
+                Act::Copy(id) => {
+                    if let Some(view) = self.notes(&around, &id) {
+                        (self.copy)(&calls::plain(&view));
+                    }
+                }
+                Act::Keep(id) => {
+                    calls::keep(&self.data, &id);
+                    self.page(&around);
+                }
+                Act::Delete(id) => {
+                    if around.open.as_ref().is_some_and(|o| *o.id() == id) {
+                        around.open = None; // also one from before Cue was closed
+                    }
+                    calls::delete(&self.data, &id);
+                    if page == Page::Notes(id, false) {
+                        around.page = Page::Files;
+                        self.files(&files, &conflicts, answered, &check, &around);
+                    } else {
+                        around.page = Page::Past;
+                        self.page(&around);
+                    }
+                }
+                Act::Forget => {
+                    if calls::gone(around.since) + Duration::from_secs(1) >= OPEN {
+                        around.open = None; // what was heard goes with it
+                        if around.page == Page::Files {
+                            self.files(&files, &conflicts, answered, &check, &around);
+                        } else {
+                            self.page(&around);
+                        }
+                    }
+                }
                 Act::Key(key) if key.trim().is_empty() => {}
                 Act::Key(key) => {
                     let key = key.trim().to_string();
@@ -135,7 +238,7 @@ impl<F: FnMut(Value)> Setup<F> {
                     if matches!(check, Check::Failed(_)) {
                         check = self.compare(model.as_ref(), &files, &mut round); // perhaps only the key was the problem
                     }
-                    self.files(&files, &conflicts, answered, &check);
+                    self.files(&files, &conflicts, answered, &check, &around);
                 }
                 Act::Add(paths) => {
                     let Some(m) = &model else { continue };
@@ -154,12 +257,12 @@ impl<F: FnMut(Value)> Setup<F> {
                             let _ = tx.send(Act::Read { name, number, facts });
                         });
                     }
-                    self.files(&files, &conflicts, answered, &check);
+                    self.files(&files, &conflicts, answered, &check, &around);
                 }
                 Act::NotPicked(problem) => {
                     files.retain(|f| f.name != PICKING);
                     files.push(File { name: PICKING.into(), number: 0, facts: Some(vec![]), dropped: 0, cut: false, charts: 0, problem: Some(problem) }); // no facts, so it is never saved
-                    self.files(&files, &conflicts, answered, &check);
+                    self.files(&files, &conflicts, answered, &check, &around);
                 }
                 Act::Read { .. } | Act::Remove(_) => {
                     match act {
@@ -181,7 +284,7 @@ impl<F: FnMut(Value)> Setup<F> {
                         save_missing(&self.data, &files);
                         (check, conflicts, answered) = (self.compare(model.as_ref(), &files, &mut round), vec![], 0);
                     }
-                    self.files(&files, &conflicts, answered, &check);
+                    self.files(&files, &conflicts, answered, &check, &around);
                 }
                 Act::Compared { round: r, conflicts: c } if r == round => {
                     (check, conflicts) = match c {
@@ -200,13 +303,13 @@ impl<F: FnMut(Value)> Setup<F> {
                         }
                         Err(e) => (Check::Failed(if lasts(&e) { e.into() } else { true.into() }), vec![]),
                     };
-                    self.files(&files, &conflicts, answered, &check);
+                    self.files(&files, &conflicts, answered, &check, &around);
                 }
                 Act::Compared { .. } => {}
                 // Files still being read are compared once they are ready.
                 Act::Compare if matches!(check, Check::Failed(_)) && files.iter().all(|f| f.facts.is_some()) => {
                     check = self.compare(model.as_ref(), &files, &mut round);
-                    self.files(&files, &conflicts, answered, &check);
+                    self.files(&files, &conflicts, answered, &check, &around);
                 }
                 Act::Compare => {}
                 Act::Pick(id) => {
@@ -232,24 +335,37 @@ impl<F: FnMut(Value)> Setup<F> {
                         // A third fact can still disagree with the one that was picked. Every round removes a fact or settles a pair for good, so this ends.
                         check = self.compare(model.as_ref(), &files, &mut round);
                     }
-                    self.files(&files, &conflicts, answered, &check);
+                    self.files(&files, &conflicts, answered, &check, &around);
                 }
                 Act::Facts(name) => {
                     // A file that is being read, or that couldn't be, has none.
                     let Some(file) = files.iter().find(|f| f.name == name) else { continue };
                     let Some(facts) = file.facts.as_ref().filter(|f| !f.is_empty()) else { continue };
-                    self.looking = true;
+                    around.page = Page::Facts;
                     let list: Vec<Value> = facts.iter().map(|f| json!({ "says": f.says, "place": f.place })).collect();
                     (self.show)(json!({ "state": "facts", "file": name, "facts": list, "dropped": file.dropped, "cut": file.cut, "charts": file.charts }));
                 }
-                Act::Back if looked => self.files(&files, &conflicts, answered, &check),
-                Act::Back => {}
-                Act::Files if model.is_some() => self.files(&files, &conflicts, answered, &check),
+                Act::Back if matches!(page, Page::Notes(_, true)) => {
+                    around.page = Page::Past;
+                    self.page(&around);
+                }
+                Act::Back if page == Page::Files => {}
+                Act::Back | Act::Done => self.files(&files, &conflicts, answered, &check, &around),
+                Act::Files if model.is_some() => self.files(&files, &conflicts, answered, &check, &around),
                 Act::Files | Act::ChangeKey => (self.show)(json!({ "state": "key" })),
-                Act::Start => {
+                Act::GoOn(id) if !around.open.as_ref().is_some_and(|o| *o.id() == id) => {}
+                Act::Start | Act::GoOn(_) => {
                     let all = everything(&files);
                     if let Some(m) = model.clone().filter(|_| !all.is_empty() && conflicts.is_empty() && check == Check::Done && files.iter().all(|f| f.facts.is_some())) {
-                        return Some((m, all));
+                        let on = match (&act, around.open) {
+                            (Act::GoOn(_), Some(Open::Ended(now))) => {
+                                now.go_on();
+                                Some(now)
+                            }
+                            (Act::GoOn(id), Some(Open::Before(..))) => Now::after_crash(&self.data, id).map(Arc::new),
+                            _ => None,
+                        };
+                        return Some((m, all, on));
                     }
                 }
             }
@@ -273,8 +389,27 @@ impl<F: FnMut(Value)> Setup<F> {
         Check::Running
     }
 
-    fn files(&mut self, files: &[File], conflicts: &[Conflict], answered: usize, check: &Check) {
-        if self.looking {
+    fn notes(&self, around: &Around, id: &str) -> Option<Value> {
+        around.ended(id).map(|now| now.view()).or_else(|| calls::past_view(&self.data, id))
+    }
+
+    /// Shows the page that is open in place of the files.
+    fn page(&mut self, around: &Around) {
+        let view = match &around.page {
+            Page::Past => Some(calls::past(&self.data)),
+            Page::Notes(id, past) => self.notes(around, id).map(|mut v| {
+                v["past"] = (*past).into();
+                v
+            }),
+            Page::Files | Page::Facts => None,
+        };
+        if let Some(view) = view {
+            (self.show)(view);
+        }
+    }
+
+    fn files(&mut self, files: &[File], conflicts: &[Conflict], answered: usize, check: &Check, around: &Around) {
+        if around.page != Page::Files {
             return;
         }
         let all = everything(files);
@@ -285,7 +420,34 @@ impl<F: FnMut(Value)> Setup<F> {
             json!({ "question": format!("Your files disagree on {}. Which is right?", c.about), "options": options, "both": true, "at": answered + 1, "of": answered + conflicts.len() })
         });
         let failed = if let Check::Failed(why) = check { why.clone() } else { false.into() };
-        (self.show)(json!({ "state": "files", "files": list, "conflict": conflict, "comparing": *check == Check::Running, "failed": failed }));
+        (self.show)(json!({ "state": "files", "files": list, "conflict": conflict, "comparing": *check == Check::Running, "failed": failed, "open": around.open() }));
+    }
+}
+
+impl Open {
+    fn id(&self) -> &String {
+        match self {
+            Open::Ended(now) => &now.id,
+            Open::Before(id, _) => id,
+        }
+    }
+}
+
+impl Around {
+    /// The call that has just ended, if it is this one.
+    fn ended(&self, id: &str) -> Option<&Arc<Now>> {
+        match &self.open {
+            Some(Open::Ended(now)) if now.id == id => Some(now),
+            _ => None,
+        }
+    }
+
+    fn open(&self) -> Option<Value> {
+        match &self.open {
+            Some(Open::Ended(now)) => Some(now.open()),
+            Some(Open::Before(_, view)) => Some(view.clone()),
+            None => None,
+        }
     }
 }
 
@@ -881,14 +1043,18 @@ mod tests {
     }
 
     fn run_in(data: &Path, acts: Vec<Act>) -> (Option<Vec<Fact>>, Vec<Value>) {
+        run_after(None, data, acts)
+    }
+
+    fn run_after(ended: Option<Arc<Now>>, data: &Path, acts: Vec<Act>) -> (Option<Vec<Fact>>, Vec<Value>) {
         // Nothing drives this runtime, so no request is ever sent.
         let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
         let (tx, rx) = mpsc::channel();
         acts.into_iter().for_each(|a| tx.send(a).unwrap());
         drop(tx); // setup ends when it has read them all
         let mut views = vec![];
-        let setup = Setup { data: data.into(), runtime: runtime.handle().clone(), tx: mpsc::channel().0, show: |v| views.push(v), looking: false };
-        let facts = setup.run(&rx, Some("not a key".into())).map(|(_, facts)| facts);
+        let setup = Setup { data: data.into(), runtime: runtime.handle().clone(), tx: mpsc::channel().0, show: |v| views.push(v), ended, copy: |_| true };
+        let facts = setup.run(&rx, Some("not a key".into())).map(|(_, facts, on)| facts.into_iter().chain(on.map(|n| fact("on", &n.id))).collect());
         (facts, views)
     }
 
@@ -901,6 +1067,35 @@ mod tests {
         assert_eq!(views[1], json!({ "state": "facts", "file": "deck.md", "facts": [{ "says": "We have 138 customers.", "place": "" }], "dropped": 0, "cut": false, "charts": 0 }));
         assert_eq!((&views[2]["files"][0]["facts"], &views[2]["comparing"]), (&json!(2), &json!(true)));
         assert_eq!(views[3]["facts"], json!([{ "says": "We have 141 customers.", "place": "page 4" }, { "says": "It snows.", "place": "" }]));
+    }
+
+    #[test]
+    fn a_call_that_has_ended_shows_its_notes_and_can_go_on() {
+        let (_, _, data) = run_setup("notes", vec![]);
+        let _ = std::fs::remove_dir_all(data.join("calls"));
+        let now = Arc::new(Now::for_test(&data, 40));
+        now.heard(0, "How many customers do you have?");
+        let id = || now.id.clone();
+        let acts = vec![Act::Facts("other.md".into()), Act::Done, Act::Notes(id()), Act::Back, Act::Back, Act::GoOn("another".into())];
+        let (facts, views) = run_after(Some(now.clone()), &data, acts);
+        let states: Vec<_> = views.iter().map(|v| (v["state"].as_str().unwrap(), v["past"] == true)).collect();
+        assert_eq!(states, [("notes", false), ("files", false), ("notes", true), ("past", false), ("files", false)]);
+        assert_eq!(views[1]["open"]["id"], id());
+        assert!(facts.is_none()); // another call can't go on
+        let (facts, _) = run_after(Some(now.clone()), &data, vec![Act::GoOn(id())]);
+        assert_eq!(facts.unwrap()[1].says, id());
+        // Cue has been closed since.
+        let (facts, views) = run_in(&data, vec![Act::GoOn(id())]);
+        assert_eq!((&views[0]["open"]["id"], facts.unwrap()[1].says.as_str()), (&json!(id()), id().as_str()));
+        // Deleting another one changes nothing. Once it is deleted itself, it isn't offered any more.
+        let (_, views) = run_in(&data, vec![Act::Delete("2026-01-01 10-00-00".into()), Act::Back]);
+        assert_eq!(views.last().unwrap()["open"]["id"], id());
+        let (facts, views) = run_in(&data, vec![Act::Delete(id()), Act::Back, Act::GoOn(id())]);
+        assert_eq!((&views[0]["open"]["id"], &views.last().unwrap()["state"], &views.last().unwrap()["open"]), (&json!(id()), &json!("files"), &Value::Null));
+        assert!(facts.is_none());
+        // A few seconds are no call.
+        let (_, views) = run_after(Some(Arc::new(Now::for_test(&data, 0))), &data, vec![]);
+        assert_eq!(views[0]["state"], "files");
     }
 
     #[test]

@@ -1,10 +1,12 @@
 //! The call itself: sound in, views out. Knows nothing about windows, keys on the keyboard or how it looks.
 
+use crate::calls;
 use crate::facts::{Also, Point, Reply, Sheet};
 use crate::model::{Model, NO_CONNECTION};
 use crate::sound::{Gate, Hearing, Now};
 use crate::speech::{RATE, Speech};
 use serde_json::{Value, json};
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
@@ -18,6 +20,12 @@ const STILL: f32 = 0.9; // no new words for this long counts as a pause too, for
 const FAINT: f32 = 0.006; // loudness below this is quiet
 const STAY: Duration = Duration::from_secs(25);
 const GLANCE: Duration = Duration::from_secs(6); // for notes such as Paused
+const SOON: u64 = 5 * 60; // so many seconds before the planned end comes the first note about the time
+const LATE: u64 = 60; // a note about the time that couldn't be shown for so long isn't shown any more
+const CLOSED: Duration = Duration::from_secs(3 * 60); // the call's app has been closed for so long: the call counts as over
+const SILENT: Duration = Duration::from_secs(30 * 60); // the same if nobody has spoken for so long and the planned time is over
+const NO_END: Duration = Duration::from_secs(60 * 60); // or for so long, if the call has no planned end
+const ALIVE: Duration = Duration::from_secs(30); // how often call.json says that the call is still going on
 const COPIED: Duration = Duration::from_millis(1500);
 pub const BRIEF: Duration = Duration::from_secs(3); // for "Listening" and the line after a second start
 const TRIES: u32 = 8;
@@ -144,18 +152,25 @@ pub struct Live<F: FnMut(Value), E: Ears = Speech> {
     since: Instant,
     view: Value, // the one that belongs to `screen`
     copied: Option<Instant>, // since when a note about copying covers it
+    now: Arc<calls::Now>,
+    timed: (u32, u64), // the planned minutes, and up to which second the notes about the time are done
+    spoke: Instant,
+    alive: Instant,
+    closed: Option<Instant>, // since when the call's app is closed
 }
 
 impl<F: FnMut(Value), E: Ears> Live<F, E> {
-    pub fn new(sheet: Sheet, model: Arc<Model>, speech: E, gate: (Arc<Gate>, u32), hearing: Arc<Hearing>, runtime: tokio::runtime::Handle, tx: mpsc::Sender<Event>, show: F) -> Self {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(sheet: Sheet, model: Arc<Model>, speech: E, gate: (Arc<Gate>, u32), hearing: Arc<Hearing>, now: Arc<calls::Now>, runtime: tokio::runtime::Handle, tx: mpsc::Sender<Event>, show: F) -> Self {
         Self {
             answer_prompt: format!("{ANSWER}{}", sheet.text).into(),
             longer_prompt: format!("{LONGER}{}", sheet.text).into(),
             sheet, model, runtime, tx, show, speech, gate: gate.0, stretch: gate.1, hearing, deaf: None,
-            text: String::new(), before: String::new(), asked: vec![], later: String::new(), turn: 0, quiet: 0.0, still: 0.0, tries: 0,
+            text: String::new(), before: String::new(), asked: vec![], later: String::new(), turn: now.next_turn(), quiet: 0.0, still: 0.0, tries: 0,
             next_id: u64::from(gate.1) << 32, // a late reply from an earlier call never fits a question of this one
             draft: None, waiting: None, answer: None, wants_more: false,
             screen: Screen::Rest, since: Instant::now(), view: json!({ "state": "rest" }), copied: None,
+            timed: (0, 0), spoke: Instant::now(), alive: Instant::now(), closed: None, now,
         }
     }
 
@@ -206,6 +221,8 @@ impl<F: FnMut(Value), E: Ears> Live<F, E> {
                 view["again"] = true.into(); // so it isn't raised a second time
                 (self.show)(view);
             }
+            self.over();
+            self.time();
             let stay = match self.screen {
                 Screen::Rest | Screen::Deaf => continue,
                 Screen::Note => GLANCE,
@@ -219,8 +236,46 @@ impl<F: FnMut(Value), E: Ears> Live<F, E> {
         }
     }
 
+    /// The note about the time, only while nothing else is on the panel.
+    fn time(&mut self) {
+        if calls::gone(self.alive) > ALIVE {
+            self.alive = Instant::now();
+            let now = self.now.clone();
+            self.runtime.spawn_blocking(move || now.alive()); // the disk may take its time
+        }
+        let planned = self.now.planned.load(Relaxed);
+        if planned != self.timed.0 {
+            self.timed = (planned, 0); // changed during the call, so it counts anew
+        }
+        if self.screen != Screen::Rest || Gate::during(self.stretch) != Now::On {
+            return;
+        }
+        if let Some((left, done)) = time_note(calls::gone(self.now.begun).as_secs(), planned, self.timed.1) {
+            self.timed.1 = done;
+            self.put(Screen::Note, json!({ "state": "time", "left": left, "of": planned }));
+        }
+    }
+
+    /// Whether the call counts as over. Cue goes on listening, and when somebody speaks it is the same call again.
+    fn over(&mut self) {
+        let closed = matches!(self.deaf, Some(Some(_)));
+        self.closed = if closed { self.closed.or_else(|| Some(Instant::now())) } else { None };
+        let planned = u64::from(self.now.planned.load(Relaxed)) * 60;
+        let silent = calls::gone(self.spoke) >= if planned == 0 { NO_END } else { SILENT } && calls::gone(self.now.begun).as_secs() >= planned;
+        let why = if self.closed.is_some_and(|t| calls::gone(t) >= CLOSED) { "app closed" } else { "silent" };
+        if Gate::during(self.stretch) == Now::On && (why == "app closed" || silent) && self.now.is_over(why) {
+            let now = self.now.clone();
+            self.runtime.spawn_blocking(move || now.end());
+        }
+    }
+
     /// Nothing that was heard so far goes on into the next stretch, not even as what was said before.
     fn forget(&mut self) {
+        // A question whose answer never came is still something to check.
+        for d in [&self.draft, &self.waiting].into_iter().flatten().filter(|d| !d.shown && d.said.contains('?')) {
+            self.now.unanswered(d.turn, &d.said);
+        }
+        self.turn += 1; // what is said next is a line of its own
         self.text.clear();
         self.before.clear();
         self.asked.clear();
@@ -294,6 +349,10 @@ impl<F: FnMut(Value), E: Ears> Live<F, E> {
             return; // paused while this was worked through
         }
         self.still = if text == self.text { self.still + seconds } else { 0.0 };
+        if text != self.text && !text.is_empty() {
+            self.now.heard(self.turn, &text);
+            self.spoke = Instant::now();
+        }
         self.text = text;
 
         if !self.text.is_empty() {
@@ -368,15 +427,23 @@ impl<F: FnMut(Value), E: Ears> Live<F, E> {
         let reply = match reply {
             Ok(r) => self.sheet.read_for(said, self.asked.iter().rev().find(|a| a.turn != turn).map_or("", |a| &a.said), &r),
             Err(e) if e == NO_CONNECTION => {
+                if said.contains('?') {
+                    self.now.unanswered(turn, said);
+                }
                 self.put(Screen::Other, json!({ "state": "offline" }));
                 return self.again(said);
             }
             Err(e) => return self.put(Screen::Other, json!({ "state": "problem", "line": e })),
         };
         match reply {
-            Reply::Skip if self.screen == Screen::Ask => self.rest(),
-            Reply::Skip => {}
+            Reply::Skip => {
+                self.now.nothing(turn, said);
+                if self.screen == Screen::Ask {
+                    self.rest();
+                }
+            }
             Reply::None { line } => {
+                self.now.shown(turn, said, vec![calls::Shown { line: line.clone(), source: None }]);
                 self.remember(turn, said, UNKNOWN);
                 self.put(Screen::Other, json!({ "state": "unknown", "line": line }));
             }
@@ -390,6 +457,8 @@ impl<F: FnMut(Value), E: Ears> Live<F, E> {
                     also = also.or_else(|| next(&a.points, &seen));
                     seen.extend(also.iter().map(|a| a.id.clone()));
                 }
+                let shown = |line: &str, source: &str| calls::Shown { line: line.into(), source: Some(source.to_string()).filter(|s| !s.is_empty()) };
+                self.now.shown(turn, said, std::iter::once(shown(&line, &source)).chain(also.iter().map(|a| shown(&a.line, &a.source))).collect());
                 let answer = Answer { id, line, source, also, points: vec![], at: 0, turn, seen };
                 self.put(Screen::Answer, with_also(json!({ "state": "answer", "line": answer.line, "source": answer.source }), &answer.also));
                 self.answer = Some(answer);
@@ -497,6 +566,13 @@ fn plain(view: &Value) -> Option<String> {
 
 fn with_source(line: &str, source: &str) -> String {
     if source.is_empty() { line.into() } else { format!("{line} ({source})") }
+}
+
+/// Which note about the time is due after so many seconds, and up to where they are done then. Each comes once, and not long after its moment.
+fn time_note(gone: u64, planned: u32, done: u64) -> Option<(u32, u64)> {
+    let end = u64::from(planned) * 60;
+    let at = [(end.saturating_sub(SOON), 5), (end, 0)];
+    at.into_iter().filter(|_| end > SOON).find(|(at, _)| gone >= *at && gone < at + LATE && done < *at).map(|(at, left)| (left, at))
 }
 
 /// How a panel that came back says why. Never over something that is showing, and not late.
@@ -652,6 +728,17 @@ mod tests {
     }
 
     #[test]
+    fn the_notes_about_the_time_come_once_and_not_late() {
+        assert_eq!(time_note(24 * 60 + 59, 30, 0), None);
+        assert_eq!(time_note(25 * 60, 30, 0), Some((5, 25 * 60)));
+        assert_eq!(time_note(25 * 60 + 5, 30, 25 * 60), None); // it was there
+        assert_eq!(time_note(26 * 60, 30, 0), None); // the panel wasn't free for a minute
+        assert_eq!(time_note(30 * 60 + 40, 30, 25 * 60), Some((0, 30 * 60)));
+        assert_eq!(time_note(30 * 60 + 41, 30, 30 * 60), None);
+        assert_eq!([0, 300, 3600].map(|t| time_note(t, 0, 0)), [None; 3]); // no end
+    }
+
+    #[test]
     fn an_answer_waits_longer_when_nothing_was_asked_yet() {
         assert_eq!(waits("How long is your runway?"), (HOLD, STILL));
         for text in ["We run forty sites.", "Before we sign,", "How long is your", "Great!"] {
@@ -669,7 +756,7 @@ mod tests {
         let sheet = Sheet::new(vec![fact("burn", "Burn is $185,000 a month."), fact("runway", "Runway is 21 months."), fact("cash", "Cash is $3.9 million.")]);
         let views = std::cell::RefCell::new(vec![]);
         let ears = Fake { heard: Arc::default(), pause_at: 0, gate: gate.clone(), views: Arc::default() };
-        let mut live = Live::new(sheet, Model::new("made-up".into()).unwrap(), ears, (gate.clone(), begun), Arc::default(), runtime.handle().clone(), mpsc::channel().0, |v| views.borrow_mut().push(v));
+        let mut live = Live::new(sheet, Model::new("made-up".into()).unwrap(), ears, (gate.clone(), begun), Arc::default(), Arc::default(), runtime.handle().clone(), mpsc::channel().0, |v| views.borrow_mut().push(v));
         let burn = || Ok("burn\nWe burn {burn.1} a month.".to_string());
         let points = || Ok("burn | {burn.1} a month\nrunway | {runway.1} months left\ncash | {cash.1} in cash".to_string());
         live.show_reply(1, 0, "What do you burn?", burn());
@@ -722,7 +809,7 @@ mod tests {
         let sheet = Sheet::new(vec![fact("arr_2025", "Recurring revenue was $2.6 million in 2025."), fact("arr_2026", "Recurring revenue was $4.2 million in 2026."), fact("nrr", "Retention is 118%.")]);
         let views = std::cell::RefCell::new(vec![]);
         let ears = Fake { heard: Arc::default(), pause_at: 0, gate: gate.clone(), views: Arc::default() };
-        let mut live = Live::new(sheet, Model::new("made-up".into()).unwrap(), ears, (gate.clone(), begun), Arc::default(), runtime.handle().clone(), mpsc::channel().0, |v| views.borrow_mut().push(v));
+        let mut live = Live::new(sheet, Model::new("made-up".into()).unwrap(), ears, (gate.clone(), begun), Arc::default(), Arc::default(), runtime.handle().clone(), mpsc::channel().0, |v| views.borrow_mut().push(v));
         live.show_reply(1, 0, "How has revenue grown?", Ok("arr_2025&arr_2026\nRevenue went from {arr_2025.1} to {arr_2026.1}.".into()));
         live.take(Event::Longer { id: 1, reply: Ok("arr_2025 | {arr_2025.1} in 2025\narr_2026 | {arr_2026.1} in 2026\nnrr | Retention is {nrr.1}".into()) });
         live.back();
@@ -738,7 +825,7 @@ mod tests {
         let begun = gate.set(Now::On);
         let fact = |id: &str, says: &str| crate::facts::Fact { id: id.into(), says: says.into(), quote: says.into(), file: "deck.md".into(), place: String::new(), asked: None };
         let ears = Fake { heard: Arc::default(), pause_at: 0, gate: gate.clone(), views: Arc::default() };
-        let mut live = Live::new(Sheet::new(vec![fact("arr", "Revenue is $4.2 million."), fact("burn", "Burn is $185,000.")]), Model::new("made-up".into()).unwrap(), ears, (gate.clone(), begun), Arc::default(), runtime.handle().clone(), mpsc::channel().0, |_| {});
+        let mut live = Live::new(Sheet::new(vec![fact("arr", "Revenue is $4.2 million."), fact("burn", "Burn is $185,000.")]), Model::new("made-up".into()).unwrap(), ears, (gate.clone(), begun), Arc::default(), Arc::default(), runtime.handle().clone(), mpsc::channel().0, |_| {});
         let told = |l: &Live<_, Fake>| earlier(&l.asked, &l.later).split(" (Only").next().unwrap().to_string();
         assert_eq!(told(&live), "");
         live.text = "We run forty sites.".into();
@@ -785,7 +872,7 @@ mod tests {
             let _ = wake.send(Event::Turned);
         });
         let ears = Fake { heard: Arc::clone(&heard), pause_at, gate: gate.clone(), views: views.clone() };
-        let live = Live::new(Sheet::new(vec![]), Model::new("made-up".into()).unwrap(), ears, (gate.clone(), begun), hearing, runtime.handle().clone(), tx, |v| views.lock().unwrap().push(format!("{} {}", v["state"].as_str().unwrap(), v["app"].as_str().unwrap_or_default()).trim().to_string()));
+        let live = Live::new(Sheet::new(vec![]), Model::new("made-up".into()).unwrap(), ears, (gate.clone(), begun), hearing, Arc::default(), runtime.handle().clone(), tx, |v| views.lock().unwrap().push(format!("{} {}", v["state"].as_str().unwrap(), v["app"].as_str().unwrap_or_default()).trim().to_string()));
         let (ask, asked) = mpsc::channel();
         soon.into_iter().for_each(|s| ask.send(s).unwrap());
         assert!(live.run(&rx, &asked).is_some());

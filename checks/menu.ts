@@ -5,7 +5,8 @@ const pics = import.meta.dir + "/../target/pictures"; mkdirSync(pics, { recursiv
 const t0 = Date.now(), say = (...a: any[]) => console.log(((Date.now() - t0) / 1000).toFixed(1).padStart(5), ...a);
 async function connect(page: string) {
   let target: any;
-  for (let i = 0; i < 100 && !target; i++) { try { target = (await (await fetch("http://127.0.0.1:9377/json")).json()).find((x: any) => x.url.includes(page)); } catch {} await Bun.sleep(100); }
+  for (const end = Date.now() + 60000; !target && Date.now() < end; ) { // reading the key from WSL alone can take half a minute
+    try { target = (await (await fetch("http://127.0.0.1:9377/json")).json()).find((x: any) => x.url.includes(page)); } catch {} await Bun.sleep(100); }
   const ws = new WebSocket(target.webSocketDebuggerUrl); await new Promise((r) => (ws.onopen = r));
   let id = 0; const open = new Map<number, (v: any) => void>();
   ws.onmessage = (m) => { const o = JSON.parse(m.data as string); if (o.id) { open.get(o.id)?.(o.result); open.delete(o.id); } else if (o.method === "Runtime.exceptionThrown") say(page, "PAGE ERROR", o.params.exceptionDetails.exception?.description ?? JSON.stringify(o.params.exceptionDetails).slice(0, 400)); };
@@ -77,8 +78,9 @@ await act("off"); t = await turn(true); yes("the next press brings it back", t.t
 await act("test-moved"); await Bun.sleep(1800); yes("the screen changed: it hides", !there()); await act("off"); t = await turn(true); yes("the shortcut brings it back", t.took >= 0); expect("still listening", await now("menu-moved"), "Listening");
 await act("pause"); await until("paused"); await act("test-moved"); await Bun.sleep(1800); yes("the same while paused: it hides", !there()); await act("off"); t = await turn(true); yes("the shortcut brings it back", t.took >= 0); expect("it says Paused", await view(), "Paused. Not listening"); expect("and still doesn't listen", await now("menu-moved-paused"), "Listen again");
 await act("pause"); await until("on"); yes("never seen without being hidden from capture", seen === 0);
-await lines("menu-hide"); await pick("Hide the panel"); expect("menu when hidden", await lines("menu-hidden"), "Show the panel");
-await pick("Files"); expect("files from a call", await view(), "Files for this meeting"); await closed(); await Bun.sleep(200);
+await lines("menu-hide"); await pick("Hide, but keep listening"); expect("menu when hidden", await lines("menu-hidden"), "Show the panel");
+{ const text = await now("menu-end"); yes("in a call it can be ended, and the files and the model wait until then", text.includes("End the call") && !text.includes("Files for this meeting") && !text.includes("Model"), text); }
+await lines("menu-ending"); await pick("End the call"); await Bun.sleep(500); expect("after a call of a few seconds the files", await view(), "Files for this meeting"); await closed(); await Bun.sleep(200);
 await act("off"); t = await turn(false); yes("in setup the shortcut only hides", t.took >= 0); await act("off"); t = await turn(true); yes("and shows", t.took >= 0); expect("still the files", await view(), "Files for this meeting");
 await lines("menu-model"); await pick("Model"); expect("model", await view(), "Connect a model");
 await lines("menu-files"); await pick("Files"); expect("back to files", await view(), "Files for this meeting");

@@ -3,10 +3,13 @@
 //! cue facts <file>...       reads documents into data/facts.json
 //! cue text <file>           prints what Cue reads from a file
 //! cue ask <file> [prompt]   asks written questions three times each and counts the right answers. See checks/questions
+//! cue notes <folder>...     prints the notes of written calls, without a connection. The folder holds call.json and words.jsonl
 //! cue wav <file>...         plays recordings through the whole thing without a window or a sound, and prints what would show
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod apps;
+mod awake;
+mod calls;
 mod clipboard;
 mod document;
 mod facts;
@@ -30,8 +33,8 @@ use setup::{Act, Setup};
 use speech::Speech;
 use window::Side;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::time::{Duration, Instant};
 use tauri::tray::{MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow, WindowEvent};
@@ -108,6 +111,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         Some("ask") => runtime.block_on(ask(&args[1..])),
+        Some("notes") => notes(&args[1..]),
         Some("wav") => play_files(&args[1..], &runtime),
         Some("--app") => panel(Some(apps::App::new(args.get(1).ok_or("--app needs a process id or a program")?)?), runtime),
         None => panel(None, runtime),
@@ -140,6 +144,13 @@ async fn read_documents(files: &[String]) -> Result<()> {
         setup::compared(&data()); // or the app compares them again at its next start
     }
     println!("{} facts saved", all.len());
+    Ok(())
+}
+
+fn notes(folders: &[String]) -> Result<()> {
+    for folder in folders {
+        println!("{}", serde_json::to_string_pretty(&calls::of_folder(Path::new(folder))?)?);
+    }
     Ok(())
 }
 
@@ -214,7 +225,7 @@ fn play_files(files: &[String], runtime: &tokio::runtime::Runtime) -> Result<()>
         }
         std::process::exit(0);
     });
-    Live::new(load_sheet()?, model, speech, (gate, begun), Arc::default(), runtime.handle().clone(), tx, move |view| println!("{:7.2}  {view}", start.elapsed().as_secs_f32())).run(&rx, &mpsc::channel().1);
+    Live::new(load_sheet()?, model, speech, (gate, begun), Arc::default(), Arc::default(), runtime.handle().clone(), tx, move |view| println!("{:7.2}  {view}", start.elapsed().as_secs_f32())).run(&rx, &mpsc::channel().1);
     Ok(())
 }
 
@@ -243,7 +254,15 @@ fn act(app: AppHandle, shared: tauri::State<Arc<Shared>>, name: &str, value: Str
         "remove" => acts.send(Act::Remove(value)),
         "facts" => acts.send(Act::Facts(value)),
         "start" => acts.send(Act::Start),
+        "past" => acts.send(Act::Past),
+        "notes" => acts.send(Act::Notes(value)),
+        "copy" => acts.send(Act::Copy(value)),
+        "keep" => acts.send(Act::Keep(value)),
+        "delete" => acts.send(Act::Delete(value)),
+        "goon" => acts.send(Act::GoOn(value)),
+        "done" => acts.send(Act::Done),
         "compare" => acts.send(Act::Compare),
+        "length" => return aside(app, shared.inner(), move |s, app| s.plan(app, &value)),
         "listen" => return aside(app, shared.inner(), |s, app| s.open_page(app, Page::Apps)),
         "screens" => return aside(app, shared.inner(), |s, app| s.open_page(app, Page::Screens)),
         "call" => return aside(app, shared.inner(), |s, app| s.open_page(app, Page::Call)),
@@ -288,6 +307,10 @@ struct Shared {
     gate: Arc<sound::Gate>,
     hearing: Arc<sound::Hearing>,
     call: Mutex<Option<Call>>, // None during setup
+    /// How long the next call is planned to be, in minutes. 0 for no end. Not remembered.
+    planned: AtomicU32,
+    /// The call that is going on or was the last one, for the notes when the person quits. It is gone once nothing else needs it any more.
+    last: Mutex<Weak<calls::Now>>,
     menu_closed: Mutex<Option<Instant>>,
     /// There has been an answer in this call, so there is something to copy.
     answered: AtomicBool,
@@ -372,7 +395,7 @@ fn sides() -> HashMap<String, Side> {
 }
 
 struct Call {
-    since: Instant,
+    now: Arc<calls::Now>,
     files: usize,
     paused: bool,
 }
@@ -382,7 +405,7 @@ impl Shared {
         let call = self.call.lock().unwrap();
         let mut status = serde_json::json!({
             "mode": call.as_ref().map_or("setup", |c| if c.paused { "paused" } else { "listening" }),
-            "minutes": call.as_ref().map_or(0, |c| c.since.elapsed().as_secs() / 60),
+            "minutes": call.as_ref().map_or(0, |c| calls::gone(c.now.begun).as_secs() / 60),
             "files": call.as_ref().map_or(0, |c| c.files),
             "off": call.as_ref().is_some_and(|c| c.paused) && self.panel.hidden(),
             "deaf": call.as_ref().and_then(|_| self.hearing.deaf()).map(|app| serde_json::json!({ "app": app })),
@@ -394,6 +417,10 @@ impl Shared {
             "taken": *self.taken.lock().unwrap(),
             "size": self.size(),
         });
+        match &*call {
+            Some(c) => status["of"] = c.now.planned.load(Relaxed).into(),
+            None => status["past"] = calls::past(&data())["calls"].as_array().map_or(0, Vec::len).into(),
+        }
         if !apps::supported() {
             status.as_object_mut().unwrap().remove("app");
         }
@@ -540,7 +567,7 @@ impl Shared {
         }
         *self.up.lock().unwrap() = (state.clone(), line);
         let list = matches!(state.as_str(), "listen" | "screens");
-        let typing = matches!(state.as_str(), "key" | "files" | "facts" | "call") || list && self.call.lock().unwrap().is_none();
+        let typing = matches!(state.as_str(), "key" | "files" | "facts" | "call" | "notes" | "past") || list && self.call.lock().unwrap().is_none();
         let again = view["again"] == true; // it was covered for a moment
         if let Some(v) = view.as_object_mut() {
             v.remove("again");
@@ -560,7 +587,7 @@ impl Shared {
         }
         if TESTING {
             // The names of the apps on this PC and what is in the files are nobody's business, also not in a test's log.
-            let text = if list || matches!(state.as_str(), "facts" | "call") { format!(r#"{{"state":"{state}"}}"#) } else { view.to_string() };
+            let text = if list || matches!(state.as_str(), "facts" | "call" | "notes" | "past") { format!(r#"{{"state":"{state}"}}"#) } else { view.to_string() };
             eprintln!("{:7.2}  {text}", self.begun.elapsed().as_secs_f32());
         }
         if self.panel.typing(typing, list) {
@@ -580,7 +607,18 @@ impl Shared {
         if let Some(name) = self.screen() {
             how["screen"] = name.into();
         }
+        how["minutes"] = self.planned.load(Relaxed).into();
         how
+    }
+
+    /// The planned length of the next call, from the page that says how it is set.
+    fn plan(&self, app: &AppHandle, minutes: &str) {
+        let Some(minutes) = minutes.parse().ok().filter(|m| [0, 30, 45, 60].contains(m)) else { return };
+        self.planned.store(minutes, Relaxed);
+        let _one = self.drawing.lock().unwrap();
+        if self.list.lock().unwrap().touched.is_some() {
+            self.draw_page(app, true);
+        }
     }
 
     /// The page that is open. None if it has nothing to show any more.
@@ -792,17 +830,35 @@ impl Shared {
         }
     }
 
-    /// Back to a setup screen, also from the middle of a call.
-    fn setup(&self, act: Act) {
+    /// Whether the PC has to stay awake: Cue listens, and the call isn't over.
+    fn busy(&self) -> bool {
+        self.call.lock().unwrap().as_ref().is_some_and(|c| !c.paused && !c.now.over.load(Relaxed))
+    }
+
+    /// Back to a setup screen, also from the middle of a call. Without an act it is the notes of that call.
+    fn setup(&self, act: Option<Act>) {
         self.list.lock().unwrap().touched = None;
         let mut call = self.call.lock().unwrap();
-        if call.take().is_some() {
+        if let Some(ended) = call.take() {
             self.gate.set(sound::Now::Off);
+            if TESTING {
+                eprintln!("call ended {}", ended.now.id);
+            }
             drop(call);
             self.panel.call(false);
             let _ = self.events.send(Event::Turned);
         }
-        let _ = self.acts.send(act);
+        if let Some(act) = act {
+            let _ = self.acts.send(act);
+        }
+    }
+
+    /// Before Cue closes, or Windows does: nothing is heard any more, and the notes of the call are saved.
+    fn save(&self) {
+        self.gate.set(sound::Now::Off);
+        if let Some(now) = self.last.lock().unwrap().upgrade() {
+            now.end();
+        }
     }
 
     fn open_menu(&self, app: &AppHandle, x: i32, y: i32) {
@@ -818,11 +874,11 @@ impl Shared {
 /// A line of the menu.
 #[tauri::command]
 fn menu(app: AppHandle, shared: tauri::State<Arc<Shared>>, what: &str) {
-    // The first two hide it last: only while it is in front may Cue pass the keyboard on to the panel. After a new size it stays open.
-    if !matches!(what, "files" | "model") && !what.starts_with("size:") {
+    // The first ones hide it last: only while it is in front may Cue pass the keyboard on to the panel. After a new size it stays open.
+    if !matches!(what, "end" | "past" | "files" | "model") && !what.starts_with("size:") {
         shared.menu.close();
     }
-    if matches!(what, "files" | "model" | "keys" | "screens" | "more" | "back" | "listen") && shared.panel.hidden() {
+    if matches!(what, "end" | "past" | "files" | "model" | "keys" | "screens" | "more" | "back" | "listen") && shared.panel.hidden() {
         shared.panel.toggle();
     }
     match what {
@@ -834,8 +890,14 @@ fn menu(app: AppHandle, shared: tauri::State<Arc<Shared>>, what: &str) {
             }
         }
         "off" => shared.off_or_on(),
-        "files" | "model" => {
-            shared.setup(if what == "files" { Act::Files } else { Act::ChangeKey });
+        "past" if shared.call.lock().unwrap().is_some() => shared.menu.close(), // it has begun meanwhile
+        "end" | "past" | "files" | "model" => {
+            shared.setup(match what {
+                "end" => None,
+                "past" => Some(Act::Past),
+                "files" => Some(Act::Files),
+                _ => Some(Act::ChangeKey),
+            });
             if shared.may_take_keyboard(true, false) {
                 shared.panel.typing(true, false);
                 shared.tell_place(&app);
@@ -854,13 +916,17 @@ fn menu(app: AppHandle, shared: tauri::State<Arc<Shared>>, what: &str) {
             aside(app, shared.inner(), move |s, app| s.resize(app, &size));
         }
         "copy" => drop(shared.soon.send(Soon::Copy(Instant::now(), to_clipboard))),
-        "quit" => app.exit(0),
+        "quit" => {
+            shared.save();
+            app.exit(0);
+        }
         "test-open" if TESTING => shared.open_menu(&app, 1000, 1000), // as a click on the icon would
         "test-more" if TESTING => drop(shared.events.send(Event::More)),
         "test-left" | "test-right" if TESTING => shared.shift(&app, |s| s.next(what == "test-right")),
         "test-below" if TESTING => shared.shift(&app, |_| Side::Below), // for a screen that has room beside the bar
         "test-up" | "test-down" if TESTING => shared.turn(&app, what == "test-up"),
         "test-back" if TESTING => drop(shared.events.send(Event::Back)),
+        "test-ending" if TESTING => window::pretend_ending(&shared.panel),
         "test-woke" if TESTING => window::pretend_woke(&shared.panel),
         "test-copied" | "test-moved" if TESTING => window::pretend(&shared.panel, what == "test-moved"),
         _ if TESTING && what.starts_with("test-screens:") => {
@@ -1058,6 +1124,8 @@ fn panel(only: Option<apps::App>, runtime: tokio::runtime::Runtime) -> Result<()
                 gate: Arc::new(sound::Gate::new()),
                 hearing: Arc::default(),
                 call: Mutex::new(None),
+                planned: AtomicU32::new(0),
+                last: Mutex::default(),
                 menu_closed: Mutex::new(None),
                 answered: AtomicBool::new(false),
                 // Given for a test, or picked before.
@@ -1076,6 +1144,8 @@ fn panel(only: Option<apps::App>, runtime: tokio::runtime::Runtime) -> Result<()
                 samples: AtomicUsize::new(0),
             });
             app.manage(shared.clone());
+            let s = shared.clone();
+            window::before_windows_ends(move || s.save());
 
             let s = shared.clone();
             menu_page.on_window_event(move |e| {
@@ -1130,10 +1200,12 @@ fn panel(only: Option<apps::App>, runtime: tokio::runtime::Runtime) -> Result<()
                 let _ = page_up.send(());
                 wake(&page);
                 wake(&menu_page);
-                let mut last = Instant::now();
+                let (mut last, mut awake) = (Instant::now(), awake::Awake::default());
                 loop {
                     let gap = std::mem::replace(&mut last, Instant::now()).elapsed();
-                    if window::woke(&s.panel, gap > Duration::from_secs(5)) {
+                    let woke = window::woke(&s.panel, gap > Duration::from_secs(5));
+                    awake.keep(s.busy(), woke);
+                    if woke {
                         eprintln!("the PC was asleep");
                         s.begin_again();
                     }
@@ -1163,9 +1235,10 @@ fn panel(only: Option<apps::App>, runtime: tokio::runtime::Runtime) -> Result<()
             }
 
             if let Some(seconds) = test_switch("CUE_QUIT") {
-                let app = app.handle().clone();
+                let (app, s) = (app.handle().clone(), shared.clone());
                 std::thread::spawn(move || {
                     std::thread::sleep(Duration::from_secs_f32(seconds));
+                    s.save();
                     app.exit(0);
                 });
             }
@@ -1189,18 +1262,23 @@ fn panel(only: Option<apps::App>, runtime: tokio::runtime::Runtime) -> Result<()
                 let mut loading = Some(std::thread::spawn(|| Speech::load(&home().join("models/speech"))));
                 let mut speech = None;
                 let mut recording = false;
+                let mut ended = None;
                 loop {
-                    let setup = Setup { data: data(), runtime: handle.clone(), tx: acts.clone(), show: show.clone(), looking: false };
-                    let Some((model, facts)) = setup.run(&acted, given_key()) else { return };
+                    let setup = Setup { data: data(), runtime: handle.clone(), tx: acts.clone(), show: show.clone(), ended: ended.take(), copy: to_clipboard };
+                    let Some((model, facts, on)) = setup.run(&acted, given_key()) else { return };
                     while rx.try_recv().is_ok() {} // left over from before
                     while asked_soon.try_recv().is_ok() {}
                     let files = facts.iter().map(|f| &f.file).collect::<std::collections::HashSet<_>>().len();
+                    let names = facts.iter().map(|f| f.file.clone()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+                    let now = on.unwrap_or_else(|| Arc::new(calls::Now::begin(&data(), shared.planned.load(Relaxed), names)));
+                    shared.planned.store(0, Relaxed); // the next one is asked anew
+                    *shared.last.lock().unwrap() = Arc::downgrade(&now);
                     shared.panel.call(true);
                     shared.answered.store(false, Relaxed);
                     // Nothing is heard before this point. From here sound is kept even if the model is still loading, and read once it is ready.
                     let begun = {
                         let mut call = shared.call.lock().unwrap();
-                        *call = Some(Call { since: Instant::now(), files, paused: false });
+                        *call = Some(Call { now: now.clone(), files, paused: false });
                         shared.gate.set(sound::Now::On)
                     };
                     show(serde_json::json!({ "state": "rest" }));
@@ -1238,6 +1316,7 @@ fn panel(only: Option<apps::App>, runtime: tokio::runtime::Runtime) -> Result<()
                         if shared.call.lock().unwrap().is_none() {
                             connections.abort();
                             loading = Some(thread);
+                            ended = Some(now);
                             continue;
                         }
                         if open.is_some() {
@@ -1253,7 +1332,8 @@ fn panel(only: Option<apps::App>, runtime: tokio::runtime::Runtime) -> Result<()
                         eprintln!("{:7.2}  ready", start.elapsed().as_secs_f32());
                     }
                     let Some(ears) = speech.take() else { return };
-                    speech = Live::new(Sheet::new(facts), model, ears, (shared.gate.clone(), begun), shared.hearing.clone(), handle.clone(), tx.clone(), show.clone()).run(&rx, &asked_soon);
+                    speech = Live::new(Sheet::new(facts), model, ears, (shared.gate.clone(), begun), shared.hearing.clone(), now.clone(), handle.clone(), tx.clone(), show.clone()).run(&rx, &asked_soon);
+                    ended = Some(now);
                     connections.abort();
                 }
             });

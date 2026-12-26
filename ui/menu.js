@@ -27,7 +27,7 @@ export function open(s) {
   $("mode").textContent = s.off ? "Off" : deaf ? "Can’t hear the call" : { setup: "Not listening yet", listening: s.recording ? "Recording" : "Listening", paused: "Paused" }[s.mode];
   $("detail").textContent = s.off ? "Not listening" : deaf?.app ? `${deaf.app} isn’t open` : s.mode === "setup" ? "Add files, then press Start" : `${!s.minutes ? "Just started" : s.of && s.minutes <= s.of ? `${s.minutes} of ${s.of} minutes` : count(s.minutes, "minute")}, ${s.of && s.minutes > s.of ? `${s.minutes - s.of} over` : count(s.files, "file")}`;
   $("moved").hidden = !s.moved;
-  $("pause").textContent = s.mode === "paused" ? "Listen again" : "Pause";
+  $("pause").textContent = s.mode === "paused" ? "Listen again" : "Pause listening";
   for (const id of ["more", "back", "calls", "pause", "off", "keys"]) $(id).hidden = s.mode === "setup";
   const ends = s.of !== undefined; // without it the app can't end a call, and "Files for this meeting" is still the way
   $("end").hidden = s.mode === "setup" || !ends;
@@ -38,7 +38,7 @@ export function open(s) {
   $("copy").hidden = !s.copy;
   $("app").textContent = s.app ?? "Everything";
   $("listen").hidden = s.app === undefined || s.mode === "setup"; // then it is on the page "This call"
-  $("hide").firstChild.data = s.hidden ? "Show the panel" : "Hide the panel";
+  $("hide").firstChild.data = s.hidden ? "Show the panel" : s.mode === "listening" && !s.off ? "Hide, but keep listening" : "Hide the panel";
   for (const key of document.querySelectorAll("kbd")) key.hidden = !!s.taken?.includes(key.textContent);
   $("screen").textContent = s.screen ?? "";
   $("screens").hidden = !s.screen || s.mode === "setup";

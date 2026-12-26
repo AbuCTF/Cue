@@ -25,6 +25,8 @@ call:    sound.rs -> speech.rs -> live.rs -> model.rs (prompts/answer.txt) -> fa
 | `src/apps.rs` | The app that Cue listens to: finding it again after a restart, noticing that it has closed, and the list of apps that play sound |
 | `src/window.rs` | The panel and menu windows: hidden from capture, place (middle, beside the sharing bar or below it), size, full screen, the file picker |
 | `src/screens.rs` | Which screens there are, their names, which one Cue belongs on, and whether two show the same picture. What decides is plain functions with tests |
+| `src/calls.rs`, `src/calls/notes.rs` | One call from its beginning to its notes, the list of past calls, and going on with a call. What was heard is only in memory. The notes are the questions that Cue reacted to and what it showed, made without the model |
+| `src/awake.rs` | Keeps the PC and the screen awake while Cue listens to a call |
 | `src/key.rs` | Saves the key encrypted by Windows, for this person on this PC |
 | `ui/panel.js` | Draws one view at a time and tells the app how big the panel is |
 | `ui/looks/light.js`, `light.css` | The light look. It can be swapped on its own. The size of everything on the panel during a call follows from `--size` |
@@ -60,6 +62,13 @@ The constants are at the top of `src/live.rs`.
 - Every question is sent twice at the same moment, and the first reply is used. Five connections are kept open.
 - The longer answer is written as soon as the short one is shown.
 - Without a connection the panel says so and asks again every 2 s, up to 8 times.
+
+## The length of a call
+
+- The person plans 30, 45 or 60 minutes, or no end. Five minutes before the end and at the end there is one short line, only while nothing else is on the panel, and not later than a minute after its moment.
+- Nothing ends a call but the person. If its app has been closed for 3 minutes, or nobody has spoken for 30 minutes past the planned end (60 without one), it counts as over: the notes are saved and the PC may sleep. When somebody speaks again, it's the same call.
+- `data/calls/<day and time>/` has `call.json`, written every 30 s during the call, and `notes.json`, written at the end, when Cue is closed and when Windows shuts down.
+- For ten minutes after it ended, however that was, a call can go on. A call under two minutes, or one in which nothing was said, leaves nothing.
 
 ## Staying private
 

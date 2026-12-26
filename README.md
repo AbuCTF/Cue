@@ -3,7 +3,7 @@
 private meeting HUD for windows.
 
 someone in the call asks a question, and a short answer from your own documents appears under your camera, a little over a second later.
-it listens by itself, says where the answer is from, and says so when your files don't have it.
+it listens by itself, says where the answer is from, and says so when it finds nothing there.
 no account, no bot in the call, no tracking.
 
 ![Cue: the files before a call, an answer during it, the longer answer and the menu](docs/demo.png)
@@ -52,6 +52,8 @@ Tell the others when their words are transcribed. In many places you have to.
 | **More on request** | One key for the longer answer, one for "where was I" |
 | **Small and see-through** | One line as wide as its words. The mouse passes through it. Three sizes, four strengths |
 | **On the right screen** | One screen of your choice, or the one you work on. During a call it never goes to a projector by itself |
+| **As long as the call takes** | Plan 30, 45 or 60 minutes and Cue says when they are nearly over. It never cuts a call off, and it can go on after a crash |
+| **Notes after the call** | What they asked, what Cue showed, and what is left to check. Made on your PC |
 | **Out of the screen share** | Shown only after Windows confirms that it is excluded from capture. Microsoft gives no guarantee for this, so try it in your own setup first |
 | **One app or everything** | Listen only to the program with the call, so that music and alerts stay out. Needs Windows 11 |
 
@@ -73,6 +75,7 @@ Tell the others when their words are transcribed. In many places you have to.
 | The text of the files you add | To DeepInfra, to find the facts in them |
 | What the other side says, as text, with those facts | To DeepInfra, to find the answer |
 | The sound of the call | Nowhere. It becomes text on your PC and isn't saved |
+| The notes after a call | Nowhere. They stay in Cue's folder until you delete them under Past calls |
 
 ### Modules
 
