@@ -23,7 +23,8 @@ call:    sound.rs -> speech.rs -> live.rs -> model.rs (prompts/answer.txt) -> fa
 | `src/sound.rs` | Records what the PC plays, or only one app (`--app`), as 16 kHz mono. Follows a change of speaker. Stops recording while paused |
 | `src/speech.rs` | Live transcription on this PC: Nemotron through sherpa-onnx's C interface |
 | `src/apps.rs` | The app that Cue listens to: finding it again after a restart, noticing that it has closed, and the list of apps that play sound |
-| `src/window.rs` | The panel and menu windows: hidden from capture, place (middle, beside the sharing bar or below it), size, screens, full screen, the file picker |
+| `src/window.rs` | The panel and menu windows: hidden from capture, place (middle, beside the sharing bar or below it), size, full screen, the file picker |
+| `src/screens.rs` | Which screens there are, their names, which one Cue belongs on, and whether two show the same picture. What decides is plain functions with tests |
 | `src/key.rs` | Saves the key encrypted by Windows, for this person on this PC |
 | `ui/panel.js` | Draws one view at a time and tells the app how big the panel is |
 | `ui/looks/light.js`, `light.css` | The light look. It can be swapped on its own. The size of everything on the panel during a call follows from `--size` |
@@ -65,6 +66,7 @@ The constants are at the top of `src/live.rs`.
 - `private()` in `window.rs` sets `WDA_EXCLUDEFROMCAPTURE` and reads it back before each time a window is shown. If Windows didn't apply it, the window stays hidden.
 - `copied()` hides the panel while two displays show the same picture, because a copy for a projector isn't a capture. Checked five times a second.
 - The window is exactly as big as the panel, so nothing has to be clicked through.
+- **Which screen:** the main one, one that was picked, or "Follow me", the one with the window in front for a second. Follow me goes only to screens that were there when it was picked, because one plugged in later may be a projector. Nothing moves while something is being read. When the panel goes to another screen with a new answer, it stays hidden until the page has drawn that answer, so the old one is never seen there.
 - The panel has the no-activate style during a call. It is lifted only on the setup screens, which need typing.
 - The file picker is hidden from capture through a hook, before it can be seen.
 - The icon next to the clock is drawn by Windows and is visible in a whole-screen share.

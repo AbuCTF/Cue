@@ -1,69 +1,94 @@
 # Cue
 
-**Meeting HUD.** Someone in the call asks a question, and a short answer from your own documents appears right under your camera.
+private meeting HUD for windows.
 
-![A thin white line at the top of a window: "Runway is 21 months at current burn", and next to it the source, "deck"](docs/panel.png)
+someone in the call asks a question, and a short answer from your own documents appears under your camera, a little over a second later.
+it listens by itself, says where the answer is from, and says so when your files don't have it.
+no account, no bot in the call, no tracking.
 
-Asked: “If you didn’t raise another penny, when would the lights go off?” The panel is the real app. The window behind it is drawn, and Larkfield is an invented company.
+![Cue: the files before a call, an answer during it, the longer answer and the menu](docs/demo.png)
 
-- **It listens by itself.** The other side asks, and the answer is there about a second later. You press nothing.
-- **It answers only from your files.** PDF, Word, PowerPoint, Excel, CSV, text and Markdown, always with the source. If something isn't in there, it says so.
-- **Numbers are copied, not written.** The model only points at a number. The app puts in what the document says.
-- **You can look at what it knows.** Press a file to see its facts, and search them for a word or a number.
-- **It finds contradictions before the call.** If two files disagree, it asks you which one is right.
-- **The sound stays on your PC.** Speech becomes text locally. Only text goes to the model.
-- **It stays out of a screen share.** The panel is excluded from capture and is shown only after Windows confirms that. Microsoft gives no guarantee for this, so try it in your own setup first.
+The panel and the menu are the real app, the window behind them is drawn. Larkfield is an invented company.
 
-Early version, Windows only, in English.
+### Architecture
 
-## Use it
+![How Cue works: files become checked facts before the call, and questions become checked answers during it](docs/architecture.png)
 
-1. Download the zip from [Releases](../../releases), unpack it and open `Cue.exe`. It isn't signed, so Windows may warn you.
-2. Paste a [DeepInfra](https://deepinfra.com) key. It is stored encrypted, on your PC.
-3. Add a file or two. "Listen to" is everything the PC plays, or one app, such as the one with the call.
-4. Press Start listening.
+### Install
 
-| Keys | |
-| --- | --- |
-| Ctrl Alt Enter | Answer now, and again for more |
-| Ctrl Alt Backspace | Where was I |
-| Ctrl Alt G | Copy the answer. It stays out of the clipboard history |
-| Ctrl Alt Down, Up | Fainter, stronger |
-| Ctrl Alt Left, Right | Move it beside the sharing bar of the call, and back |
-| Ctrl Alt Esc | Turn Cue off, or on again |
+There is no release yet. When there is one: take the zip from [Releases](../../releases), unpack it and open `Cue.exe`.
+It isn't signed, so Windows may warn you.
 
-Tell the others when their words are transcribed. In many places you have to.
+runs on Windows 11, in English. Windows 10 from version 2004 may work, but nobody has tried it.
 
-## How it works
+or build it, with Rust 1.100 and Visual Studio's C++ build tools:
 
-```
-sound of the PC -> Nemotron, on the PC -> text -> DeepSeek V4.1 Flash, on DeepInfra -> checks -> panel
-```
-
-Both models are open-weight. The app is Rust and Tauri. More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-
-| Folder | What is in it |
-| --- | --- |
-| `src/` | The app |
-| `ui/` | The panel and the menu |
-| `prompts/` | What the model is told |
-| `checks/` | Tests of the real app, 20 recorded questions and sets of written ones |
-| `samples/` | Documents of an invented company, for testing |
-
-## Build it
-
-Rust 1.100 and Visual Studio's C++ build tools:
-
-```
-rustup default stable-x86_64-pc-windows-msvc
+```bash
+git clone https://github.com/AbuCTF/Cue.git
+cd Cue
 cargo test
 cargo build --release
 ```
 
-To run it, put `WebView2Loader.dll` and the folder `models/` from a release next to the program.
+To run it, put `WebView2Loader.dll` and the folder `models/` with the speech model next to the program. `sherpa-onnx-c-api.dll` and
+`onnxruntime.dll` come from `sherpa-onnx-v1.13.8-win-x64-shared-MT-Release-no-tts.tar.bz2` of
+[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v1.13.8). Take the one with `no-tts`: the others contain espeak-ng, which is under the GPL.
 
-Without a release: `sherpa-onnx-c-api.dll` and `onnxruntime.dll` are in `sherpa-onnx-v1.13.8-win-x64-shared-MT-Release-no-tts.tar.bz2` from the [sherpa-onnx releases](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v1.13.8). Take the one with `no-tts`: the others contain espeak-ng, which is under the GPL.
+### Quick start
 
-## License
+1. Paste a [DeepInfra](https://deepinfra.com) key. Windows encrypts it, and it stays on your PC.
+2. Add the files for this meeting. If two of them disagree on a number, Cue asks you which one is right.
+3. Press **Start listening**.
 
-MIT. The typeface is Source Serif 4, under the SIL Open Font License. The speech model has its own license from NVIDIA.
+Tell the others when their words are transcribed. In many places you have to.
+
+### Features
+
+| Feature | Description |
+|---------|-------------|
+| **Only your files** | PDF, Word, PowerPoint, Excel, CSV, text and Markdown. Every answer names its source |
+| **Numbers are copied, not written** | The model only points at a number. The app puts in what the document says |
+| **Honest gaps** | If the files don't say it, neither does Cue |
+| **More on request** | One key for the longer answer, one for "where was I" |
+| **Small and see-through** | One line as wide as its words. The mouse passes through it. Three sizes, four strengths |
+| **On the right screen** | One screen of your choice, or the one you work on. During a call it never goes to a projector by itself |
+| **Out of the screen share** | Shown only after Windows confirms that it is excluded from capture. Microsoft gives no guarantee for this, so try it in your own setup first |
+| **One app or everything** | Listen only to the program with the call, so that music and alerts stay out. Needs Windows 11 |
+
+### Keys
+
+| Keys | |
+|------|---|
+| `Ctrl Alt Enter` | Answer now, and again for more |
+| `Ctrl Alt Backspace` | Where was I |
+| `Ctrl Alt G` | Copy the answer. It stays out of the clipboard history |
+| `Ctrl Alt Down` `Up` | Fainter, stronger |
+| `Ctrl Alt Left` `Right` | Beside the call's sharing bar, and back |
+| `Ctrl Alt Esc` | Turn Cue off, or on again |
+
+### What leaves your PC
+
+| What | Where it goes |
+|------|---------------|
+| The text of the files you add | To DeepInfra, to find the facts in them |
+| What the other side says, as text, with those facts | To DeepInfra, to find the answer |
+| The sound of the call | Nowhere. It becomes text on your PC and isn't saved |
+
+### Modules
+
+| Folder | What is in it |
+|--------|---------------|
+| `src/` | The app, in Rust |
+| `ui/` | The panel and the menu |
+| `prompts/` | What the model is told |
+| `checks/` | Tests of the real app, recorded questions and written ones |
+| `samples/` | Documents of the invented company |
+
+See [How Cue works](docs/ARCHITECTURE.md) for the whole way from a question to the panel.
+
+### License
+
+`MIT`
+
+The typeface is Source Serif 4, under the SIL Open Font License. The speech model has its own license from NVIDIA.
+The libraries and their licenses are in [licences](licences).

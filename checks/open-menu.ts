@@ -1,5 +1,5 @@
 // Opens the menu of the running app the way a click on its icon would, through its local debugging port. Takes neither the focus nor the mouse.
-// bun open-menu.ts <port>   prints {"opening":true} just before the first try, then {"open":"268x390","text":...} or {"failed":why}
+// bun open-menu.ts <port>   prints {"opening":true} just before the first try, then {"open":"218x370","text":...} or {"failed":why}
 const port = process.argv[2], say = (o: object) => console.log(JSON.stringify(o));
 setTimeout(() => { say({ failed: "gave up after 90 s" }); process.exit(1); }, 90_000);
 let target: any;
@@ -18,7 +18,7 @@ for (let i = 0; i < 10; i++) {
   await run(`void __TAURI__.core.invoke("menu", { what: "test-open" })`);
   await Bun.sleep(1000);
   const size = await run(`innerWidth + "x" + innerHeight`);
-  if (size?.startsWith("268x")) {
+  if (/^(218|235|268)x/.test(size ?? "")) { // small, medium or large
     say({ open: size, text: await run(`document.querySelector("main").innerText.replace(/\\n+/g, " / ")`) });
     process.exit(0);
   }

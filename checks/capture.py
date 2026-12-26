@@ -1,6 +1,7 @@
 """Does anything of Cue show up in a screen share? Only counts pixels, and saves no pictures except with --photo.
 
---when-idle   waits until nobody has touched the PC for 2 minutes (gives up after 45), then starts
+--when-idle   waits until nobody has touched the PC for 15 minutes (gives up after 45), then starts. At the first key or mouse move everything
+              goes away and the check ends: it says what is missing and doesn't start again by itself. The box says so in a line under the part that is measured
 --now         starts at once, for a PC nobody is using
 and what to check, one of these (without one: the panel with an answer):
 --menu        the menu of the icon, held open
@@ -15,6 +16,10 @@ and what to check, one of these (without one: the panel with an answer):
 --photo       no check, a picture: the panel over stripes at its four strengths, to target/pictures/over-0.png to over-3.png. One minute.
               A picture isn't saved if any other window lies over the box, before or after it was taken.
               Privacy is off for it, and only our own stripes and an invented answer are in it. Goes together with --all
+--second      the panel with an answer on the other screen, all four routes and the control. NOT RUN on a PC with one screen. Three minutes
+--move        the panel moved back and forth between the two screens while an answer is up, both screens recorded. NOT RUN with one screen. Four minutes
+              The last two need a Cue with "Show on" (version A). They pretend screens that have the real ones' place and size, so that the check knows their names
+--small       the panel with an answer at the size "Small". The checks above run at "Large", whose measures they know; a Cue without sizes ignores it
 --trial       none of that: goes through all of them off every monitor, without capturing anything. It says whether the script and the sizes
               work, and nothing about what a share shows. No waiting, because nothing appears. Seven minutes. The picker and --open run
               on a desktop that is on no monitor, see apart.py
@@ -24,7 +29,7 @@ Each check runs twice: privacy on, then off (the control). How much counts is ta
 and the control has to show the window clearly on all four routes. PASS: all four saw it with privacy off and none with it on.
 The corner has no control, because nothing is drawn there. That a route sees the place shows in the backdrop: every pixel has to be its colour.
 SEEN: a route saw something with privacy on. Anything else is NOT RUN, never PASS.
-Cue hears only a recording played at 1% volume. If someone touches the PC, everything goes away at once.
+Cue hears only a recording played at 1% volume.
 Run it with checks/capture.sh.
 """
 import array, contextlib, ctypes, hashlib, json, math, os, shutil, subprocess, sys, threading, time, wave
@@ -34,23 +39,29 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 W, H, BACK = 760, 170, (200, 220, 235)
+OTHER = (235, 220, 200)  # the backdrop on a second screen: each capture finds its screen by the colour
 TRIAL = -9000  # off every monitor
 ASIDE = -700  # left of the overlay that another app keeps at the top centre
 AT, PORT = (1000, 1000), 9377  # where "test-open" in main.rs puts the click, and the debugging port that asks for it
 u, k32 = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
-ROUTES = {f"wgc-{min(2, u.GetSystemMetrics(80))}": "Windows Graphics Capture", "dxgi-0": "Desktop Duplication", "browser-chrome": "Chrome share, viewer's side", "browser-edge": "Edge share, viewer's side"}
+ROUTES = {"wgc": "Windows Graphics Capture", "dxgi": "Desktop Duplication", "browser-chrome": "Chrome share, viewer's side", "browser-edge": "Edge share, viewer's side"}
 
 
 def say(**o):
     print(json.dumps(o), flush=True)
 
 
-def idle():
+def last_input():
+    """When a key or the mouse was last touched, in Windows' own milliseconds."""
     class Last(ctypes.Structure):
         _fields_ = [("size", w.UINT), ("tick", w.DWORD)]
     x = Last(8, 0)
     u.GetLastInputInfo(ctypes.byref(x))
-    return ((k32.GetTickCount() & 0xffffffff) - x.tick & 0xffffffff) / 1000
+    return x.tick
+
+
+def idle():
+    return ((k32.GetTickCount() & 0xffffffff) - last_input() & 0xffffffff) / 1000
 
 
 def pointer_in(rect):
@@ -60,8 +71,39 @@ def pointer_in(rect):
     return x - 40 <= p.x < x + bw + 40 and y - 40 <= p.y < y + bh + 40
 
 
+def monitors():
+    """The screens, the main one first: left, top, width, height, main, dpi."""
+    out = []
+
+    class Info(ctypes.Structure):
+        _fields_ = [("size", w.DWORD), ("all", w.RECT), ("work", w.RECT), ("flags", w.DWORD)]
+
+    @ctypes.WINFUNCTYPE(w.BOOL, w.HMONITOR, w.HDC, ctypes.POINTER(w.RECT), w.LPARAM)
+    def each(m, _, __, ___):
+        i, dx, dy = Info(ctypes.sizeof(Info)), w.UINT(96), w.UINT(96)
+        u.GetMonitorInfoW(w.HMONITOR(m), ctypes.byref(i))
+        ctypes.WinDLL("shcore").GetDpiForMonitor(w.HANDLE(m), 0, ctypes.byref(dx), ctypes.byref(dy))
+        r = i.all
+        out.append({"left": r.left, "top": r.top, "width": r.right - r.left, "height": r.bottom - r.top, "main": bool(i.flags & 1), "dpi": dx.value})
+        return True
+    u.EnumDisplayMonitors(None, None, each, 0)
+    return sorted(out, key=lambda m: not m["main"])
+
+
+SCREEN = None  # the screen that box() measures on. None: the main one
+
+
+def screen():
+    return SCREEN or monitors()[0]
+
+
 def route(name, seconds, rect):
-    x, y, rw, rh, *_ = map(int, rect.split(","))
+    global BACK
+    x, y, rw, rh, sw, sh, *colour = map(int, rect.split(","))  # x and y from the corner of the screen it is on
+    BACK = tuple(colour) or BACK
+
+    def there(frame):  # is this the screen with our backdrop
+        return frame.shape[:2] == (sh, sw) and changed(frame[y:y + rh, x:x + rw]) < rw * rh // 2
     end, (kind, _, number) = time.perf_counter() + seconds, name.partition("-")
     if kind == "browser":
         shift = time.perf_counter() - time.time()
@@ -71,25 +113,51 @@ def route(name, seconds, rect):
             say(t=o["ms"] / 1000 + shift, d=o["d"]) if "ms" in o else say(**o)
     elif kind == "wgc":
         from windows_capture import WindowsCapture
-        cap = WindowsCapture(cursor_capture=False, draw_border=False, monitor_index=int(number))
+        # Which number is which screen differs from PC to PC, so each is tried until one shows the backdrop
+        for number in range(1, len(monitors()) + 1):
+            found = {}
+            cap = WindowsCapture(cursor_capture=False, draw_border=False, monitor_index=number)
 
-        @cap.event
-        def on_frame_arrived(frame, control):
-            t = time.perf_counter()
-            d, at = where(frame.frame_buffer[y:y + rh, x:x + rw, 2::-1])
-            say(t=t, d=d, at=at)
+            @cap.event
+            def on_frame_arrived(frame, control, found=found):
+                t = time.perf_counter()
+                if "ok" not in found:
+                    found["ok"] = there(frame.frame_buffer[:, :, 2::-1])
+                if found["ok"]:
+                    d, at = where(frame.frame_buffer[y:y + rh, x:x + rw, 2::-1])
+                    say(t=t, d=d, at=at)
 
-        @cap.event
-        def on_closed():
-            say(stopped="Windows closed the capture")
-        c = cap.start_free_threaded()
+            @cap.event
+            def on_closed(found=found):
+                if found.get("ok"):
+                    say(stopped="Windows closed the capture")
+            c = cap.start_free_threaded()
+            wait = time.perf_counter() + 5
+            while "ok" not in found and time.perf_counter() < wait:
+                time.sleep(0.05)
+            if found.get("ok"):
+                break
+            c.stop()
+        else:
+            say(stopped="no screen shows the backdrop")
+            return
         say(ready=True)
         while time.perf_counter() < end and not c.is_finished():
             time.sleep(0.05)
         c.stop() if not c.is_finished() else say(stopped="the capture ended early")
     else:
         import dxcam
-        cam = dxcam.create(output_idx=int(number), output_color="RGB")
+        for number in range(len(monitors())):
+            cam, f, wait = dxcam.create(output_idx=number, output_color="RGB"), None, time.perf_counter() + 5
+            while f is None and time.perf_counter() < wait:
+                f = cam.grab()
+                time.sleep(0.01)
+            if f is not None and there(f):
+                break
+            del cam
+        else:
+            say(stopped="no screen shows the backdrop")
+            return
         say(ready=True)
         while time.perf_counter() < end:
             f = cam.grab()
@@ -101,7 +169,9 @@ def route(name, seconds, rect):
 
 
 def scaling():
-    """The main screen's scaling."""
+    """The scaling of the screen that is measured."""
+    if SCREEN:
+        return SCREEN["dpi"] / 96
     mon, dx, dy = u.MonitorFromPoint(w.POINT(*AT), 2), w.UINT(), w.UINT()
     ctypes.WinDLL("shcore").GetDpiForMonitor(w.HANDLE(mon), 0, ctypes.byref(dx), ctypes.byref(dy))
     return dx.value / 96
@@ -109,15 +179,15 @@ def scaling():
 
 def sides(mode):
     """How far from the centre Cue can stand for this check: left and right of the overlay that another app keeps there."""
-    s, screen = scaling(), u.GetSystemMetrics(0)
+    s, screen_width = scaling(), screen()["width"]
     if mode == "picker":  # Windows puts it where the panel begins. 1200 wide, so it needs the whole left or right side
-        return [-((screen - math.ceil(708 * s)) // 2), screen - math.ceil(1260 * s) - (screen - math.ceil(708 * s)) // 2]
+        return [-((screen_width - math.ceil(708 * s)) // 2), screen_width - math.ceil(1260 * s) - (screen_width - math.ceil(708 * s)) // 2]
     return [-700, 700]
 
 
 def box(mode):
-    """The part of the main screen that is measured: x, y, width, height."""
-    s, screen = scaling(), u.GetSystemMetrics(0)
+    """The part of the screen that is measured: x, y, width, height, on the whole desktop."""
+    s, screen = scaling(), monitors()[0]["width"]
     if mode == "menu":  # window.rs puts the menu above AT, centred on it, then moves it aside
         width = math.ceil(268 * s)
         top = max(0, AT[1] - math.ceil(620 * s))  # the menu is 447 high before scaling, and 481 with the row for the app
@@ -132,7 +202,11 @@ def box(mode):
         return (max(0, (screen - math.ceil(708 * s)) // 2 + ASIDE - 15), 0, math.ceil(1230 * s), math.ceil(750 * s))
     if mode == "files":  # 520x526 and the room for its shadow, before scaling
         return ((screen - math.ceil(W * s)) // 2 + ASIDE, 0, math.ceil(W * s), math.ceil(560 * s))
-    return ((screen - W) // 2 + ASIDE, 0, W, H)
+    m = SCREEN or monitors()[0]
+    return (m["left"] + (m["width"] - W) // 2 + ASIDE, m["top"], W, H)
+
+
+SIZE = "large"  # Cue's text size for a check, written to data/samples/size. An answer with one line is 47 high at Large and 40 at Small
 
 
 def target(mode, windows):
@@ -141,7 +215,7 @@ def target(mode, windows):
     for line in windows:
         size, _, place, *cut, _, affinity = line.split()  # "WxH at X,Y cut to WxH affinity N", mostly without the cut
         (fw, fh), (x, y), (ww, wh) = [map(int, v.replace(",", "x").split("x")) for v in (size, place, cut[-1] if cut else size)]
-        if (mode == "answer" and ww >= math.ceil(200 * s) and math.ceil(44 * s) <= wh <= H  # an answer is 47 high. The resting line, notes such as "Paused" and the question are 40 at most
+        if (mode == "answer" and ww >= math.ceil(200 * s) and math.ceil((44 if SIZE == "large" else 38) * s) <= wh <= H  # higher than the resting line and notes such as "Paused": at most 40 at Large, 34 at Small
                 or mode == "menu" and ww == math.ceil(268 * s)
                 or mode == "notice" and ww >= 100 * s and abs(wh - 32 * s) <= 1
                 or mode == "files" and ww >= math.ceil(520 * s) and wh >= math.ceil(180 * s)
@@ -164,14 +238,14 @@ def where(rgb):
     return int(off.sum()), [int(xs[0]), int(ys[0]), int(xs[-1]) + 1, int(ys[-1]) + 1] if len(xs) else None
 
 
-def backdrop(x, y, bw, bh, seconds, stripes=False):
+def backdrop(x, y, bw, bh, seconds, stripes=False, *colour):
     """A flat, click-through window that never takes the focus. A corner pixel outside the measured box keeps changing, so captures keep sending frames."""
     import tkinter as tk
     r = tk.Tk()
     r.withdraw()
     r.overrideredirect(True)
     r.geometry(f"{bw + 40}x{bh + 40}+{x - 20 if x else 0}+{y}")  # not onto the next monitor
-    r.configure(bg="#%02x%02x%02x" % BACK)
+    r.configure(bg="#%02x%02x%02x" % (colour or BACK))
     if stripes:  # the hardest things to read text over: black next to white, a strong colour, and other text
         c = tk.Canvas(r, width=bw + 40, height=bh + 40, highlightthickness=0, bg="#ffffff")
         c.place(x=0, y=0)
@@ -180,6 +254,10 @@ def backdrop(x, y, bw, bh, seconds, stripes=False):
             c.create_rectangle(i + 80, 0, i + 120, bh + 40, fill="#1f5fbf", width=0)
         for i in range(0, bh + 40, 18):
             c.create_text(4, i, anchor="nw", text="Invented words to read over, nothing real. " * 6, fill="#777777", font=("Segoe UI", 10))
+    watched = os.environ.get("CUE_CHECK_WATCH") == "1"
+    if watched:  # under the measured part, for the person who comes back and finds the box
+        tk.Label(r, text="Cue test. Move the mouse and it goes away", bg="#%02x%02x%02x" % (colour or BACK), fg="#333333", font=("Segoe UI", 9), wraplength=bw + 20, justify="left", bd=0).place(x=8, y=bh + 8)
+    came = last_input()
     dot = tk.Frame(r, width=8, height=8, bg="#ffffff")
     dot.place(x=bw + 26, y=bh + 26)
     r.update_idletasks()
@@ -188,6 +266,9 @@ def backdrop(x, y, bw, bh, seconds, stripes=False):
     u.SetLayeredWindowAttributes(h, 0, 255, 2)
     u.SetWindowPos(w.HWND(h), w.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0040)
     def tick(n=0):
+        if watched and last_input() != came:  # by itself, whatever the rest of the check is busy with
+            r.destroy()
+            return
         dot.configure(bg="#ffffff" if n % 2 else "#dddddd")
         r.after(30, tick, n + 1)
     tick()
@@ -289,7 +370,12 @@ def seen_by(got, a, b):
 OPENERS = {"menu": "open-menu.ts", "files": "open-facts.ts", "picker": "open-picker.ts"}
 
 
-def run(mode, got, private, watch):
+def pretended():
+    """Screens for Cue with the place, size and scaling of the real ones, under names the check knows: s0 is the main one, s1 the next."""
+    return [{"id": f"s{i}", "name": f"Screen {i + 1}", "main": m["main"], "at": [m["left"], m["top"], m["width"], m["height"]], "dpi": m["dpi"]} for i, m in enumerate(monitors()[:2])]
+
+
+def run(mode, got, private, watch, drive=None):
     """One run of the app. Returns what each capture saw, what was in front, and whether someone came back."""
     pl, listen_to = player(wait=0 if mode == "answer" else 200)
     env = {"CUE_ASIDE": str(ASIDE), **({} if private else {"CUE_SHOWN": "1"})}
@@ -299,14 +385,23 @@ def run(mode, got, private, watch):
         env |= {"CUE_GAIN": "100", "CUE_START": "1"}
     if mode in ("files", "picker"):
         env |= {"DEEPINFRA_API_KEY": "made-up", "CUE_START": None, "CUE_GAIN": None}  # nothing is asked: the samples are compared already
-    if mode in OPENERS:
+    if mode in OPENERS or drive:
         env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = f"--remote-debugging-port={PORT} --remote-debugging-address=127.0.0.1"
+    sizes = HERE.parent / "data" / "samples" / "size"  # read by Cue when it starts. Put back afterwards
+    was = sizes.read_bytes() if sizes.exists() else None
+    sizes.write_text(SIZE)
     name = {"answer": "", "menu": "menu-", "notice": "notice-", "corner": "corner-", "files": "files-", "picker": "picker-"}[mode] + ("private" if private else "shown")
     a = time.perf_counter()
     app = cue(listen_to, name, env)
     pid, opener, said, opened = app.pid, None, [], None
     menu = {"open": None, "failed": None, "text": None, "checks": 0, "visible": 0}
     seen, windows, front, back, rect = nothing_seen(), [], 0, False, box(mode)
+    saved = HERE.parent / "data" / "samples" / "screen"  # Cue writes the choice there. Put back afterwards
+    before = saved.read_bytes() if saved.exists() else None
+    if drive:
+        saved.unlink(missing_ok=True)
+        opener = subprocess.Popen([shutil.which("bun"), str(HERE / "drive-screens.ts"), str(PORT), drive, json.dumps(pretended())], stdout=subprocess.PIPE, text=True, cwd=HERE)
+        threading.Thread(target=lambda: [said.append((time.perf_counter(), json.loads(line))) for line in opener.stdout], daemon=True).start()
     if mode in OPENERS:
         opener = subprocess.Popen([shutil.which("bun"), str(HERE / OPENERS[mode]), str(PORT)], stdout=subprocess.PIPE, text=True, cwd=HERE)
 
@@ -339,26 +434,31 @@ def run(mode, got, private, watch):
         kill(pl)
         if opener:
             kill(opener)
+        if drive:
+            saved.unlink(missing_ok=True) if before is None else saved.write_bytes(before)
+        sizes.unlink(missing_ok=True) if was is None else sizes.write_bytes(was)
     time.sleep(3)
     log = (HERE.parent / "target" / f"cue-{name}.log").read_text(errors="replace")
     return {**seen_by(got, a, b), "seen": seen, "menu": menu,
             "answered": any(f'"state":"{x}"' in log for x in ("answer", "more", "figure")),
-            "windows": windows, "front": front, "back": back, "start": a}
+            "windows": windows, "front": front, "back": back, "start": a, "driver": [o for _, o in said]}
 
 
 @contextlib.contextmanager
-def capturing(rect, disturbed, routes=ROUTES):
+def capturing(rect, disturbed, routes=ROUTES, colour=BACK):
     """The backdrop and all four captures of this part of the screen, and how much each sees with nothing else there. Gives nothing if someone came back."""
     x, y, bw, bh = rect
     life = 300  # seconds. Two starts of the app can each take most of two minutes on a loaded PC
     got = {r: {"frames": [], "ready": False, "stopped": None} for r in routes}
-    procs = [subprocess.Popen([sys.executable, "-u", __file__, "--backdrop", *map(str, (x, y, bw, bh, life))], stdout=subprocess.PIPE, text=True)]
+    on = next((m for m in monitors() if m["left"] <= x < m["left"] + m["width"] and m["top"] <= y < m["top"] + m["height"]), monitors()[0])
+    there = ",".join(map(str, (x - on["left"], y - on["top"], bw, bh, on["width"], on["height"], *colour)))
+    procs = [subprocess.Popen([sys.executable, "-u", __file__, "--backdrop", *map(str, (x, y, bw, bh, life, 0, *colour))], stdout=subprocess.PIPE, text=True)]
     try:
         got["backdrop"] = int(procs[0].stdout.readline().split()[1])
         yield_to = disturbed()
         for r in routes if not yield_to else ():
             g = got[r]
-            p = subprocess.Popen([sys.executable, "-u", __file__, "--route", r, str(life + 10), f"{x},{y},{bw},{bh},{u.GetSystemMetrics(0)},{u.GetSystemMetrics(1)}"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            p = subprocess.Popen([sys.executable, "-u", __file__, "--route", r, str(life + 10), there], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
             procs.append(p)
 
             def read(p=p, g=g):
@@ -412,6 +512,83 @@ def stage(mode, watch, disturbed):
             return None
         off = run(mode, ready[1], False, watch)
         return None if off["back"] else (noise, on, off)
+
+
+def on_second(watch, disturbed):
+    """The answer on the other screen, privacy on and off."""
+    global SCREEN, ASIDE
+    SCREEN, ASIDE = monitors()[1], 0
+    try:
+        for ASIDE in sides("answer"):
+            if not pointer_in(box("answer")):
+                break
+        with capturing(box("answer"), disturbed, colour=OTHER) as ready:
+            if not ready:
+                return None
+            global BACK
+            main_back, BACK = BACK, OTHER
+            try:
+                noise = alone(ready[1], box("answer"))
+                on = run("answer", ready[1], True, watch, "stay")
+                if on["back"] or disturbed():
+                    return None
+                off = run("answer", ready[1], False, watch, "stay")
+            finally:
+                BACK = main_back
+            return None if off["back"] else (noise, on, off)
+    finally:
+        SCREEN = None
+
+
+def moving(watch, disturbed):
+    """The panel moved between the screens while an answer is up, both recorded. Returns for each screen: noise, then privacy on and off."""
+    global SCREEN, ASIDE
+    second = monitors()[1]
+    for ASIDE in (-700, 700):
+        SCREEN = None
+        one = box("answer")
+        SCREEN = second
+        two = box("answer")
+        SCREEN = None
+        if not pointer_in(one) and not pointer_in(two):
+            break
+    with capturing(one, disturbed) as first:
+        if not first:
+            return None
+        with capturing(two, disturbed, colour=OTHER) as other:
+            if not other:
+                return None
+            got = [first[1], other[1]]
+            noise = [alone(got[0], one), alone(got[1], two)]
+            runs = []
+            for private in (True, False):
+                # the same run, looked at once through the captures of each screen
+                merged = {f"{n}:{r}": g for n, side in enumerate(got) for r, g in side.items()}
+                z = run("answer", merged, private, watch, "move")
+                if z["back"] or disturbed():
+                    return None
+                runs.append(z)
+            return noise, runs
+
+
+def moved(noise, runs):
+    """What the two screens saw while the panel moved. SEEN, PASS or NOT RUN."""
+    on, off = runs
+    words, why = [], None
+    for z, who, affinity in ((on, "privacy on", 17), (off, "the control", 0)):
+        moves = [o for o in z["driver"] if "moved" in o]
+        if len(moves) < 4 or z["seen"]["polls"] < 100 or z["seen"]["affinity"] != [affinity] or not z["answered"]:
+            why = why or f"{who}: {len(moves)} moves, {z['seen']['polls']} checks, affinity {z['seen']['affinity']}, answered {z['answered']}"
+    for n, name in enumerate(("main screen", "other screen")):
+        for r, title in ROUTES.items():
+            limit = noise[n][r] + 60
+            a, b = [d for _, d in on["frames"][f"{n}:{r}"]], [d for _, d in off["frames"][f"{n}:{r}"]]
+            seen, clear = sum(d > limit for d in a), sum(d >= max(10 * limit, off["seen"]["area"] // 4) for d in b)
+            v = "SEEN" if seen and 0 <= noise[n][r] <= 60 else "PASS" if 0 <= noise[n][r] <= 60 and clear >= 20 and len(a) >= 60 and not on["stopped"][f"{n}:{r}"] and not off["stopped"][f"{n}:{r}"] else "NOT RUN"
+            words.append(v)
+            print(f"Moving, {name}, {title}: {v}\n    backdrop alone {noise[n][r]}, privacy on: {len(a)} frames, {seen} changed, most {max(a, default=0)}. Privacy off: {len(b)} frames, {clear} clear, most {max(b, default=0)}")
+    overall = "SEEN" if "SEEN" in words else "PASS" if set(words) == {"PASS"} and not why else "NOT RUN"
+    print(f"RESULT Moving between the screens: {overall}{', ' + why if why else ''}", flush=True)
 
 
 def strangers(back, pid, rect):
@@ -544,7 +721,8 @@ def sounds(loud):
 
 def opened(rehearsal=False):
     """Looks at the Cue that the person has opened, while its answer is up. True if it passed. A rehearsal has no captures, and a Cue of its own."""
-    global ASIDE
+    global ASIDE, SIZE
+    SIZE = "small"  # the person's own Cue can be at any size: take the lowest answer
     root, stop, listed, mine = HERE.parent, threading.Event(), {}, None
     note = root / "target" / "release-commit"
     built = note.read_text().split() if note.exists() else []
@@ -805,18 +983,24 @@ if __name__ == "__main__":
         watch, give_up = "--when-idle" in sys.argv, time.time() + 45 * 60
         modes = ["answer", "menu", "notice", "corner", "files", "picker"] if "--all" in sys.argv else ["picker"] if "--picker" in sys.argv else ["menu"] if "--menu" in sys.argv else ["notice"] if "--notice" in sys.argv else ["corner"] if "--corner" in sys.argv else ["files"] if "--files" in sys.argv else [] if "--photo" in sys.argv else ["answer"]
         modes += ["photo"] if "--photo" in sys.argv else []
-        quiet = None  # since when nobody has touched the PC, once the wait is over
+        if "--small" in sys.argv:
+            SIZE, modes = "small", ["answer"]
+        if "--second" in sys.argv or "--move" in sys.argv:
+            if len(monitors()) < 2:
+                sys.exit("NOT RUN: this PC has one screen")
+            modes = [m for m in ("second", "move") if f"--{m}" in sys.argv]
+        while watch and idle() < 900:
+            if time.time() > give_up:
+                sys.exit(f"The PC was in use the whole time, so there is no result for: {', '.join(modes)}.")
+            time.sleep(5)
+        quiet = time.time()  # since when nobody has touched the PC
+        if watch:
+            os.environ["CUE_CHECK_WATCH"] = "1"  # the backdrops watch too
         disturbed = lambda: watch and idle() < time.time() - quiet
         while modes:
-            if quiet is None:
-                while watch and idle() < 120:
-                    if time.time() > give_up:
-                        sys.exit(f"The PC was in use the whole time, so there is no result for: {', '.join(modes)}.")
-                    time.sleep(5)
-                quiet = time.time()
             print("started", modes[0], time.strftime("%H:%M:%S"), flush=True)
             try:
-                result = (photo if modes[0] == "photo" else lambda *a: stage(modes[0], *a))(watch, disturbed)
+                result = {"photo": photo, "second": on_second, "move": moving}.get(modes[0], lambda *a: stage(modes[0], *a))(watch, disturbed)
             except Exception as e:  # one check that breaks must not lose the others
                 print(f"RESULT {modes[0]}: NOT RUN, {type(e).__name__}: {e}", flush=True)
                 modes.pop(0)
@@ -824,10 +1008,16 @@ if __name__ == "__main__":
             if result and modes[0] == "photo":
                 print("PHOTO:", result, flush=True)
                 modes.pop(0)
+            elif result and modes[0] == "move":
+                modes.pop(0)
+                moved(*result)
+            elif result and modes[0] == "second":
+                modes.pop(0)
+                print("On the other screen:")
+                report("answer", *result)
             elif result:
                 report(modes.pop(0), *result)
             else:
-                print("someone came back, waiting again", flush=True)
-                quiet = None
+                sys.exit(f"Someone came back at {time.strftime('%H:%M:%S')}, so the check ends here. There is no result for: {', '.join(modes)}.")
     else:
         print(__doc__)

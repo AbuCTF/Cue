@@ -1,12 +1,12 @@
 //! The panel's window: only you see it, it never takes the keyboard, and what is there of it is never bigger than the panel.
 
+use crate::screens::{Screen, copied, monitor_behind, pick_screen, screens};
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
-use windows::Win32::Devices::Display::*;
 use windows::Win32::Foundation::{COLORREF, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WAIT_ABANDONED, WAIT_OBJECT_0, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::*;
@@ -17,7 +17,7 @@ use windows::Win32::System::Threading::{CreateEventW, CreateMutexW, GetCurrentPr
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{FOS_ALLOWMULTISELECT, FOS_DONTADDTORECENT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, DefSubclassProc, FileOpenDialog, IFileOpenDialog, RemoveWindowSubclass, SIGDN_FILESYSPATH, SetWindowSubclass};
-use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI, SetProcessDpiAwarenessContext};
+use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, HSTRING, PCWSTR, w};
 
@@ -81,7 +81,12 @@ struct State {
     typing: bool, // a setup screen is up: it can be clicked and typed into
     clicks: bool, // the list of apps is up during a call: it can be clicked, but the keyboard stays where it is
     changes: u32,
+    moves: u32, // counts how often it has gone to another screen with something new
+    redrawn: Option<Instant>, // since when the page still has to draw what is new there. Hidden until then
 }
+
+/// How long it waits for that at most.
+const REDRAWN: Duration = Duration::from_millis(500);
 
 /// Tells the window's thread that the state has changed. wParam is 1 to raise the panel.
 const PLACE: u32 = WM_APP + 1;
@@ -96,7 +101,7 @@ static OTHER: AtomicIsize = AtomicIsize::new(0);
 impl Panel {
     /// Takes over a window that has never been shown. Called on the thread that made it.
     pub fn new(hwnd: HWND, screen: String) -> Self {
-        let state: &'static _ = Box::leak(Box::new(Mutex::new(State { size: (122, 5), room: ROOM, wanted: true, moved: false, screen, call: None, side: Side::Middle, typing: false, clicks: false, changes: 0 })));
+        let state: &'static _ = Box::leak(Box::new(Mutex::new(State { size: (122, 5), room: ROOM, wanted: true, moved: false, screen, call: None, side: Side::Middle, typing: false, clicks: false, changes: 0, moves: 0, redrawn: None })));
         // SAFETY: plain calls on a window this app owns. The state is never freed, so `on_message` can always read it.
         unsafe {
             let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
@@ -165,8 +170,14 @@ impl Panel {
         }
     }
 
-    pub fn resize(&self, w: i32, h: i32, side: Side) {
-        self.change(false, |s| (s.size, s.side) = ((w.clamp(1, 2000), h.clamp(1, 1200)), side));
+    /// `moves`: the last move that the page has drawn. A size it sent before that says nothing about what is new.
+    pub fn resize(&self, w: i32, h: i32, side: Side, moves: u32) {
+        self.change(false, |s| {
+            (s.size, s.side) = ((w.clamp(1, 2000), h.clamp(1, 1200)), side);
+            if moves == s.moves {
+                s.redrawn = None;
+            }
+        });
     }
 
     /// Where the page should draw it if the person wants it there, and how wide it may get. Nothing if it has all the room it needs.
@@ -211,17 +222,38 @@ impl Panel {
         self.state.lock().unwrap().moved
     }
 
-    /// Goes to the next display and returns its name.
-    pub fn next_screen(&self) -> String {
-        let (all, now) = (screens(), self.state.lock().unwrap().screen.clone());
-        let at = all.iter().position(|x| x.name == now).or_else(|| all.iter().position(|x| x.main)).unwrap_or(0);
-        let next = all.get((at + 1) % all.len().max(1)).map(|x| x.name.clone()).unwrap_or_default();
-        let here = Monitors::now(&next);
-        self.change(true, |s| {
-            s.call = s.call.is_some().then_some(here);
-            s.screen = next.clone();
+    /// The display it is on as Windows calls it, or empty for the main one.
+    pub fn display(&self) -> String {
+        self.state.lock().unwrap().screen.clone()
+    }
+
+    /// To another display. If the person picked it, the panel is at home there. If it only follows them, a main screen that has
+    /// changed since the call began still counts, and hides it.
+    pub fn go(&self, display: &str, picked: bool) {
+        let here = Monitors::now(display);
+        self.change(picked, |s| {
+            s.screen = display.into();
+            if let Some(then) = &mut s.call {
+                if picked { *then = here } else { then.panel = here.panel }
+            }
         });
-        next
+    }
+
+    /// Not to be seen until the page has drawn again and says its size, so nobody sees the old text on another screen.
+    /// Returns the number of this move, for the page to give back.
+    pub fn wait_for_page(&self) -> u32 {
+        let mut moves = 0;
+        self.change(false, |s| {
+            (s.moves, s.redrawn) = (s.moves.wrapping_add(1).max(1), Some(Instant::now()));
+            moves = s.moves;
+        });
+        moves
+    }
+
+    /// Waits until the window has done what it was told so far. Never on its own thread, and never with a lock held.
+    pub fn done(&self) {
+        // SAFETY: a plain call on a window this app owns, with nothing in it.
+        let _ = unsafe { SendMessageTimeoutW(self.hwnd(), WM_NULL, WPARAM(0), LPARAM(0), SMTO_NORMAL, 1000, None) };
     }
 
     /// True if another app fills the panel's display: slides, a video, a full-screen call.
@@ -322,8 +354,8 @@ fn stay_out(hwnd: HWND, typing: bool, clicks: bool) {
 
 fn place_once(hwnd: HWND, s: &State, raise: bool, exposed: bool) {
     stay_out(hwnd, s.typing, s.clicks);
-    if !s.wanted || exposed || !private(hwnd) {
-        return hide(hwnd);
+    if !s.wanted || s.redrawn.is_some_and(|t| t.elapsed() < REDRAWN) || exposed || !private(hwnd) {
+        return hide(hwnd); // `check` looks again
     }
     let Some(screen) = pick_screen(&s.screen) else { return };
     let m = screen.all;
@@ -331,7 +363,7 @@ fn place_once(hwnd: HWND, s: &State, raise: bool, exposed: bool) {
     let (mut spot, next) = screen.lay(s.side, s.size, s.room);
     (spot.left, spot.right) = (spot.left + aside, spot.right + aside);
     let was = spot_of(hwnd);
-    let elsewhere = !(m.left..m.right).contains(&((was.left + was.right) / 2 - aside)); // on another display everything about it can be another size
+    let elsewhere = !(m.left..m.right).contains(&((was.left + was.right) / 2 - aside)) || !(m.top..m.bottom).contains(&was.top); // on another display everything about it can be another size
     if shown(hwnd) && (elsewhere || (was.left, was.right, was.top) != (spot.left, spot.right, spot.top)) {
         hide(hwnd); // the window and the cut can't move in one step, so nobody sees it in between
     }
@@ -606,7 +638,7 @@ pub fn notice(screen: String, mut say: impl FnMut() -> Option<&'static str>) {
                 let _ = SetWindowTextW(hwnd, &HSTRING::from(text));
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
-            panel.resize(plain(w), plain(h), Side::Middle);
+            panel.resize(plain(w), plain(h), Side::Middle, 0);
         }
         let mut msg = MSG::default();
         // SAFETY: `msg` lives on this stack and the window is this thread's own.
@@ -747,14 +779,6 @@ pub fn hide_helpers() {
     let _ = unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(each), LPARAM(0)) };
 }
 
-struct Screen {
-    name: String,
-    main: bool,
-    all: RECT,
-    work: RECT,
-    dpi: u32,
-}
-
 impl Screen {
     fn scale(&self, v: i32) -> i32 {
         (f64::from(v) * f64::from(self.dpi) / 96.0).ceil() as i32
@@ -787,44 +811,6 @@ impl Screen {
     }
 }
 
-fn screens() -> Vec<Screen> {
-    unsafe extern "system" fn add(monitor: HMONITOR, _: HDC, _: *mut RECT, list: LPARAM) -> BOOL {
-        // SAFETY: `list` is the vector below, which outlives the call.
-        let list = unsafe { &mut *(list.0 as *mut Vec<Screen>) };
-        let mut info = MONITORINFOEXW::default();
-        info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
-        let (mut x, mut y) = (96, 96);
-        // SAFETY: the size above says that this is the longer structure.
-        unsafe {
-            if GetMonitorInfoW(monitor, (&raw mut info).cast()).as_bool() {
-                let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y);
-                let name = String::from_utf16_lossy(&info.szDevice).trim_end_matches('\0').to_string();
-                // Only in a test: as if the display were scaled. The page has to be told with a flag for its browser.
-                let x = crate::test_switch("CUE_SCALE").map_or(x, |s| (s * 96.0) as u32);
-                list.push(Screen { name, main: info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0, all: info.monitorInfo.rcMonitor, work: info.monitorInfo.rcWork, dpi: x });
-            }
-        }
-        true.into()
-    }
-    let mut list: Vec<Screen> = vec![];
-    // SAFETY: the callback only runs during this call.
-    unsafe {
-        let _ = EnumDisplayMonitors(None, None, Some(add), LPARAM((&raw mut list) as isize));
-    }
-    list
-}
-
-pub fn screen_count() -> usize {
-    screens().len()
-}
-
-/// The chosen display, or the main one if that display is gone.
-fn pick_screen(name: &str) -> Option<Screen> {
-    let mut all = screens();
-    let at = all.iter().position(|s| s.name == name).or_else(|| all.iter().position(|s| s.main))?;
-    Some(all.swap_remove(at))
-}
-
 /// Where the menu opens: at the mouse, or at the icon itself if that was reached with the keyboard and the mouse is somewhere else.
 pub fn menu_spot(mouse: (i32, i32), icon: (i32, i32), size: (i32, i32)) -> (i32, i32) {
     let on = (icon.0..icon.0 + size.0).contains(&mouse.0) && (icon.1..icon.1 + size.1).contains(&mouse.1);
@@ -835,9 +821,10 @@ pub fn menu_spot(mouse: (i32, i32), icon: (i32, i32), size: (i32, i32)) -> (i32,
 pub struct Menu {
     hwnd: isize,
     at: Mutex<POINT>,
+    asked: AtomicBool, // the icon was clicked, and the page hasn't answered yet
 }
 
-const MENU_WIDTH: i32 = 268;
+pub const MENU_WIDTH: i32 = 268;
 
 impl Menu {
     pub fn new(hwnd: HWND) -> Self {
@@ -847,7 +834,7 @@ impl Menu {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (style | (WS_EX_TOOLWINDOW | WS_EX_TOPMOST).0 as isize) & !(WS_EX_APPWINDOW.0 as isize));
             let _ = SetWindowSubclass(hwnd, Some(on_message), 1, 0);
         }
-        Self { hwnd: hwnd.0 as isize, at: Mutex::default() }
+        Self { hwnd: hwnd.0 as isize, at: Mutex::default(), asked: AtomicBool::new(false) }
     }
 
     /// Not through Tauri: it takes the menu for hidden, because `open` shows it, and would do nothing.
@@ -859,15 +846,17 @@ impl Menu {
     /// Where the icon was clicked. The menu opens once the page says how tall it is.
     pub fn aim(&self, x: i32, y: i32) {
         *self.at.lock().unwrap() = POINT { x, y };
+        self.asked.store(true, Relaxed);
     }
 
-    pub fn open(&self, height: i32) {
+    /// Also when the page has another size while the menu is open. One that has been closed meanwhile stays closed.
+    pub fn open(&self, width: i32, height: i32) {
         let (hwnd, at) = (HWND(self.hwnd as *mut _), *self.at.lock().unwrap());
-        if exposed() || !private(hwnd) {
+        if !self.asked.swap(false, Relaxed) && !shown(hwnd) || exposed() || !private(hwnd) {
             return;
         }
         let Some(s) = screens().into_iter().find(|s| (s.all.left..s.all.right).contains(&at.x) && (s.all.top..s.all.bottom).contains(&at.y)) else { return };
-        let (w, h, gap) = (s.scale(MENU_WIDTH), s.scale(height), s.scale(8));
+        let (w, h, gap) = (s.scale(width), s.scale(height), s.scale(8));
         let x = (at.x - w / 2).clamp(s.work.left + gap, s.work.right - w - gap);
         let y = (at.y - h - gap).clamp(s.work.top + gap, s.work.bottom - h - gap);
         let aside = crate::test_switch("CUE_ASIDE").unwrap_or(0.0) as i32;
@@ -955,87 +944,20 @@ pub fn pretend(panel: &Panel, moved: bool) {
         return;
     }
     PRETEND_MOVED.fetch_xor(true, Relaxed);
+    pretend_change(panel);
+}
+
+pub fn pretend_change(panel: &Panel) {
     // SAFETY: a plain call on a window this app owns. Windows sends the same message after a real change.
     let _ = unsafe { SendNotifyMessageW(panel.hwnd(), WM_DISPLAYCHANGE, WPARAM(0), LPARAM(0)) };
 }
 
-fn pretended(what: &AtomicBool) -> bool {
-    crate::TESTING && what.load(Relaxed)
+pub fn pretended_copied() -> bool {
+    crate::TESTING && PRETEND_COPIED.load(Relaxed)
 }
 
-/// What Windows calls the monitor that shows this display. More than one if it is duplicated.
-fn monitor_behind(name: &str) -> Option<String> {
-    let (paths, _) = active_paths()?;
-    let mut all = vec![];
-    for p in paths {
-        let mut source = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
-        source.header = DISPLAYCONFIG_DEVICE_INFO_HEADER { r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, size: size_of_val(&source) as u32, adapterId: p.sourceInfo.adapterId, id: p.sourceInfo.id };
-        let mut target = DISPLAYCONFIG_TARGET_DEVICE_NAME::default();
-        target.header = DISPLAYCONFIG_DEVICE_INFO_HEADER { r#type: DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, size: size_of_val(&target) as u32, adapterId: p.targetInfo.adapterId, id: p.targetInfo.id };
-        // SAFETY: each header says which structure it begins and how long that is.
-        let read = unsafe { DisplayConfigGetDeviceInfo(&raw mut source.header) == 0 && DisplayConfigGetDeviceInfo(&raw mut target.header) == 0 };
-        if !read {
-            return None;
-        }
-        let text = |s: &[u16]| String::from_utf16_lossy(s).trim_end_matches('\0').to_string();
-        if text(&source.viewGdiDeviceName) == name {
-            all.push(Some(text(&target.monitorDevicePath)).filter(|path| !path.is_empty())?);
-        }
-    }
-    all.sort();
-    if pretended(&PRETEND_MOVED) {
-        all.push("another".into());
-    }
-    Some(all.join(" ")).filter(|x| !x.is_empty())
-}
-
-/// What one active display shows.
-struct Source {
-    adapter: (u32, i32),
-    id: u32,
-    at: Option<(i32, i32)>, // its place on the desktop, if Windows says
-}
-
-/// True if two displays show the same picture, or if that can't be ruled out. Windows duplicates in two ways: one adapter sends
-/// the same source to two displays, or two sources have the same place on the desktop, also on different adapters.
-fn same_picture(all: &[Source]) -> bool {
-    all.is_empty() || all.len() > 1 && all.iter().enumerate().any(|(i, a)| a.at.is_none() || all[..i].iter().any(|b| a.at == b.at || (a.adapter, a.id) == (b.adapter, b.id)))
-}
-
-/// True if two displays show the same picture, or if Windows won't say. A copy for a projector isn't a capture,
-/// so the privacy setting doesn't cover it.
-fn copied() -> bool {
-    if pretended(&PRETEND_COPIED) {
-        return true;
-    }
-    let Some((paths, modes)) = active_paths() else { return true };
-    let all: Vec<_> = paths
-        .iter()
-        .map(|p| {
-            let (adapter, id) = ((p.sourceInfo.adapterId.LowPart, p.sourceInfo.adapterId.HighPart), p.sourceInfo.id);
-            // Found by name and not by the path's index, whose layout depends on a flag that some builds are said to leave out.
-            let mode = modes.iter().find(|m| m.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE && (m.adapterId.LowPart, m.adapterId.HighPart) == adapter && m.id == id);
-            // SAFETY: the mode was just checked to be a source mode.
-            Source { adapter, id, at: mode.map(|m| unsafe { m.Anonymous.sourceMode.position }).map(|at| (at.x, at.y)) }
-        })
-        .collect();
-    same_picture(&all)
-}
-
-/// The displays in use, or None if Windows won't say, for example in the middle of a change or in a remote session.
-fn active_paths() -> Option<(Vec<DISPLAYCONFIG_PATH_INFO>, Vec<DISPLAYCONFIG_MODE_INFO>)> {
-    let ask = QDC_ONLY_ACTIVE_PATHS | QDC_VIRTUAL_MODE_AWARE;
-    let (mut paths, mut modes) = (0, 0);
-    // SAFETY: the buffers have the sizes Windows asked for.
-    unsafe {
-        GetDisplayConfigBufferSizes(ask, &mut paths, &mut modes).ok().ok()?;
-        let mut p = vec![DISPLAYCONFIG_PATH_INFO::default(); paths as usize];
-        let mut m = vec![DISPLAYCONFIG_MODE_INFO::default(); modes as usize];
-        QueryDisplayConfig(ask, &mut paths, p.as_mut_ptr(), &mut modes, m.as_mut_ptr(), None).ok().ok()?;
-        p.truncate(paths as usize);
-        m.truncate(modes as usize);
-        Some((p, m))
-    }
+pub fn pretended_moved() -> bool {
+    crate::TESTING && PRETEND_MOVED.load(Relaxed)
 }
 
 /// The thread of the open file picker, or 0.
@@ -1175,7 +1097,7 @@ mod tests {
                 }
             });
             for i in 0.. {
-                panel.resize(100 + i % 50, 40, Side::Middle);
+                panel.resize(100 + i % 50, 40, Side::Middle, 0);
                 let mut msg = MSG::default();
                 // SAFETY: `msg` lives on this stack and the window is this thread's own.
                 while unsafe { PeekMessageW(&mut msg, Some(hwnd), 0, 0, PM_REMOVE) }.as_bool() {}
@@ -1193,13 +1115,6 @@ mod tests {
             before = now;
         }
     }
-
-    fn on(adapter: u32, id: u32, at: Option<(i32, i32)>) -> Source {
-        Source { adapter: (adapter, 0), id, at }
-    }
-
-    const LEFT: Option<(i32, i32)> = Some((0, 0));
-    const RIGHT: Option<(i32, i32)> = Some((2560, 0));
 
     #[test]
     fn beside_a_sharing_bar_the_near_edge_never_moves() {
@@ -1233,35 +1148,6 @@ mod tests {
         assert_eq!([Left, Middle, Right].map(|s| s.next(true)), [Middle, Right, Right]);
         assert_eq!([Left, Middle, Right].map(|s| s.next(false)), [Left, Left, Middle]);
         assert!([Left, Middle, Right, Below].iter().all(|s| Side::named(s.name()) == Some(*s)) && Side::named("top").is_none());
-    }
-
-    #[test]
-    fn extended_displays_are_safe() {
-        assert!(!same_picture(&[on(1, 0, LEFT)]));
-        assert!(!same_picture(&[on(1, 1, RIGHT), on(1, 0, LEFT)]));
-        assert!(!same_picture(&[on(1, 0, LEFT), on(2, 0, RIGHT)])); // the same number on another adapter
-        assert!(!same_picture(&[on(1, 0, LEFT), on(1, 1, RIGHT), on(1, 2, Some((-1920, 300)))]));
-    }
-
-    #[test]
-    fn both_kinds_of_duplicate_are_seen() {
-        assert!(same_picture(&[on(1, 0, LEFT), on(1, 0, LEFT)]));
-        assert!(same_picture(&[on(1, 0, LEFT), on(1, 0, RIGHT)])); // one source, whatever the places say
-        assert!(same_picture(&[on(1, 0, LEFT), on(1, 1, LEFT)]));
-        assert!(same_picture(&[on(1, 0, LEFT), on(2, 0, LEFT)]));
-    }
-
-    #[test]
-    fn two_of_three_displays_are_enough() {
-        assert!(same_picture(&[on(1, 0, LEFT), on(1, 1, RIGHT), on(2, 0, RIGHT)]));
-        assert!(same_picture(&[on(1, 0, LEFT), on(1, 1, RIGHT), on(2, 0, LEFT)]));
-    }
-
-    #[test]
-    fn not_knowing_counts_as_a_duplicate() {
-        assert!(same_picture(&[]));
-        assert!(same_picture(&[on(1, 0, LEFT), on(1, 1, None)]));
-        assert!(!same_picture(&[on(1, 0, None)])); // nothing it could be a copy of
     }
 
     #[test]

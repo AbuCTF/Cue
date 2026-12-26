@@ -1,0 +1,153 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1960 1010" width="1960" height="1010">
+<style>text{font:15px "Liberation Sans",Arial,Helvetica,sans-serif;fill:#eaeaea}.b{font-weight:bold}.s{font-size:14px}</style>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto"><path d="M0 1 10 5 0 9 3 5Z" fill="#4fc3f7"/></marker></defs>
+<rect width="100%" height="100%" fill="#1a1a2e"/>
+<circle cx="1180" cy="26" r="9" fill="#4fc3f7"/>
+<text x="1180" y="60" text-anchor="middle">you</text>
+<path d="M1180 130V70" fill="none" stroke="#4fc3f7" stroke-width="1.3" marker-end="url(#a)"/>
+<path d="M40 130V110q0-4 4-4H218q3 0 5 4l9 20H1356q4 0 4 4V266q0 4-4 4H44q-4 0-4-4Z" fill="#16213e" stroke="#4fc3f7"/>
+<path d="M40 130H232" stroke="#4fc3f7"/>
+<text x="48" y="123" class="b">app · Rust, Tauri 2</text>
+<rect x="60" y="146" width="300" height="104" rx="5" fill="#16213e" stroke="#4fc3f7"/>
+<text x="76" y="173" class="b">Setup</text>
+<text x="76" y="192">your key · your files · this call</text>
+<text x="76" y="211">two files disagree: you pick</text>
+<text x="76" y="230">press a file to see its facts</text>
+<rect x="380" y="146" width="300" height="104" rx="5" fill="#16213e" stroke="#4fc3f7"/>
+<text x="396" y="173" class="b">Menu and keys</text>
+<text x="396" y="192">pause · off · size · which screen</text>
+<text x="396" y="211">eight shortcuts, no F keys needed</text>
+<text x="396" y="230">never takes the keyboard in a call</text>
+<rect x="700" y="146" width="300" height="104" rx="5" fill="#16213e" stroke="#4fc3f7"/>
+<text x="716" y="173" class="b">Call</text>
+<text x="716" y="192">asks at the first short pause</text>
+<text x="716" y="211">shows it once they have stopped</text>
+<text x="716" y="230">more · where was I · copy</text>
+<rect x="1020" y="146" width="320" height="104" rx="5" fill="#16213e" stroke="#4fc3f7"/>
+<text x="1036" y="173" class="b">Panel</text>
+<text x="1036" y="192">one line, as wide as its words</text>
+<text x="1036" y="211">see-through, the mouse passes through</text>
+<text x="1036" y="230">always names the source</text>
+<path d="M1000 198H1018" fill="none" stroke="#4fc3f7" stroke-width="1.3" marker-end="url(#a)"/>
+<path d="M1410 124H1698l12 12V254H1410Z" fill="#533483" stroke="#e94560" stroke-width="1.5"/>
+<text x="1424" y="148" class="s b">What leaves the PC</text>
+<text x="1424" y="166" class="s">- the text of the files you add</text>
+<text x="1424" y="184" class="s">- what the other side says, as text</text>
+<text x="1424" y="202" class="s">- never the sound, and it isn’t saved</text>
+<text x="1424" y="220" class="s">- no account, no tracking</text>
+<path d="M1410 190H1364" fill="none" stroke="#4fc3f7" stroke-width="1.3" marker-end="url(#a)" stroke-dasharray="7 6"/>
+<path d="M40 364V344q0-4 4-4H200q3 0 5 4l9 20H796q4 0 4 4V606q0 4-4 4H44q-4 0-4-4Z" fill="#16213e" stroke="#4fc3f7"/>
+<path d="M40 364H214" stroke="#4fc3f7"/>
+<text x="48" y="357" class="b">documents · Rust</text>
+<rect x="60" y="384" width="350" height="88" rx="5" fill="#16213e" stroke="#4fc3f7"/>
+<text x="76" y="411" class="b">Reader</text>
+<text x="76" y="430">PDF · Word · PowerPoint · Excel · CSV · text</text>
+<text x="76" y="449">with notes, tables and Office charts</text>
+<rect x="430" y="384" width="350" height="88" rx="5" fill="#16213e" stroke="#4fc3f7"/>
+<text x="446" y="411" class="b">Facts</text>
+<text x="446" y="430">each with its quote and its source</text>
+<text x="446" y="449">numbers, prices and dates taken out</text>
+<rect x="60" y="500" width="720" height="88" rx="5" fill="#e94560" stroke="#e94560"/>
+<text x="76" y="527" class="b">check</text>
+<text x="76" y="546">a fact stays only if its quote and all its numbers are really in the file</text>
+<text x="76" y="565">in an answer the app puts the numbers in, word for word from the document</text>
+<path d="M235 472V498" fill="none" stroke="#4fc3f7" stroke-width="1.3" marker-end="url(#a)"/>
+<path d="M605 500V474" fill="none" stroke="#4fc3f7" stroke-width="1.3" marker-end="url(#a)"/>
+<path d="M850 364V344q0-4 4-4H1020q3 0 5 4l9 20H1356q4 0 4 4V606q0 4-4 4H854q-4 0-4-4Z" fill="#16213e" stroke="#4fc3f7"/>
+<path d="M850 364H1034" stroke="#4fc3f7"/>
+<text x="858" y="357" class="b">sound · on this PC</text>
+<rect x="870" y="384" width="225" height="88" rx="5" fill="#16213e" stroke="#4fc3f7"/>
+<text x="886" y="411" class="b">Sound</text>
+<text x="886" y="430">all the PC plays,</text>
+<text x="886" y="449">or only the call’s app</text>
+<rect x="1115" y="384" width="225" height="88" rx="5" fill="#16213e" stroke="#4fc3f7"/>
+<text x="1131" y="411" class="b">Speech</text>
+<text x="1131" y="430">Nemotron, 0.6B</text>
+<text x="1131" y="449">live, on the processor</text>
+<rect x="870" y="500" width="470" height="88" rx="5" fill="#16213e" stroke="#4fc3f7"/>
+<text x="886" y="527" class="b">Gate</text>
+<text x="886" y="546">nothing is heard before Start listening or while paused</text>
+<text x="886" y="565">what was still waiting then is thrown away</text>
+<path d="M1095 428H1113" fill="none" stroke="#4fc3f7" stroke-width="1.3" marker-end="url(#a)"/>
+<path d="M982 500V474" fill="none" stroke="#4fc3f7" stroke-width="1.3" marker-end="url(#a)"/>
+<path d="M1410 364V344q0-4 4-4H1580q3 0 5 4l9 20H1706q4 0 4 4V606q0 4-4 4H1414q-4 0-4-4Z" fill="#16213e" stroke="#4fc3f7"/>
+<path d="M1410 364H1594" stroke="#4fc3f7"/>
+<text x="1418" y="357" class="b">window · Windows</text>
+<rect x="1430" y="384" width="260" height="88" rx="5" fill="#e94560" stroke="#e94560"/>
+<text x="1446" y="411" class="b">hidden first</text>
+<text x="1446" y="430">shown only after Windows says</text>
+<text x="1446" y="449">it is excluded from capture</text>
+<rect x="1430" y="500" width="260" height="88" rx="5" fill="#16213e" stroke="#4fc3f7"/>
+<text x="1446" y="527" class="b">Screens</text>
+<text x="1446" y="546">the one you pick or work on</text>
+<text x="1446" y="565">hidden on a duplicated display</text>
+<path d="M1660 364V312Q1660 302 1650 302H1250Q1240 302 1240 292V252" fill="none" stroke="#4fc3f7" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="1262" y="294" class="s">may be shown</text>
+<path d="M210 340V252" fill="none" stroke="#4fc3f7" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="220" y="310" class="s">facts, and what disagrees</text>
+<path d="M760 364V252" fill="none" stroke="#4fc3f7" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="750" y="310" class="s" text-anchor="end">the checked answer</text>
+<path d="M940 340V252" fill="none" stroke="#4fc3f7" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="948" y="310" class="s">words</text>
+<path d="M430 724V704q0-4 4-4H742q3 0 5 4l9 20H1356q4 0 4 4V846q0 4-4 4H434q-4 0-4-4Z" fill="#16213e" stroke="#4fc3f7"/>
+<path d="M430 724H756" stroke="#4fc3f7"/>
+<text x="438" y="717" class="b">model · one client, HTTPS only, no tools</text>
+<rect x="450" y="742" width="212" height="88" rx="5" fill="#16213e" stroke="#4fc3f7"/>
+<text x="466" y="769" class="b">facts</text>
+<text x="466" y="788">a file becomes facts,</text>
+<text x="466" y="807">each with a quote</text>
+<rect x="676" y="742" width="212" height="88" rx="5" fill="#16213e" stroke="#4fc3f7"/>
+<text x="692" y="769" class="b">conflicts</text>
+<text x="692" y="788">which facts of two</text>
+<text x="692" y="807">files disagree</text>
+<rect x="902" y="742" width="212" height="88" rx="5" fill="#16213e" stroke="#4fc3f7"/>
+<text x="918" y="769" class="b">answer</text>
+<text x="918" y="788">one line, with gaps</text>
+<text x="918" y="807">for the numbers</text>
+<rect x="1128" y="742" width="212" height="88" rx="5" fill="#16213e" stroke="#4fc3f7"/>
+<text x="1144" y="769" class="b">longer</text>
+<text x="1144" y="788">the points behind it,</text>
+<text x="1144" y="807">ready when you ask</text>
+<rect x="60" y="742" width="300" height="88" rx="5" fill="#533483" stroke="#4fc3f7"/>
+<text x="76" y="769" class="b">Your files</text>
+<text x="76" y="788">opened where they are,</text>
+<text x="76" y="807">never changed</text>
+<path d="M210 742V612" fill="none" stroke="#4fc3f7" stroke-width="1.3" marker-end="url(#a)"/>
+<path d="M500 610V698" fill="none" stroke="#4fc3f7" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="510" y="660" class="s">text of a file</text>
+<path d="M690 700V612" fill="none" stroke="#4fc3f7" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="680" y="660" class="s" text-anchor="end">replies</text>
+<path d="M825 250V722" fill="none" stroke="#4fc3f7" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="834" y="660" class="s">the question and the facts</text>
+<rect x="450" y="930" width="890" height="48" rx="24" fill="#0f3460" stroke="#4fc3f7"/>
+<text x="895" y="960" text-anchor="middle">DeepSeek V4.1 Flash on DeepInfra, with your own key</text>
+<path d="M556 830V928" fill="none" stroke="#4fc3f7" stroke-width="1.3" marker-end="url(#a)"/>
+<path d="M782 830V928" fill="none" stroke="#4fc3f7" stroke-width="1.3" marker-end="url(#a)"/>
+<path d="M1008 830V928" fill="none" stroke="#4fc3f7" stroke-width="1.3" marker-end="url(#a)"/>
+<path d="M1234 830V928" fill="none" stroke="#4fc3f7" stroke-width="1.3" marker-end="url(#a)"/>
+<rect x="1492" y="734" width="416" height="216" rx="4" fill="#0e0e1a" stroke="#000"/>
+<rect x="1500" y="742" width="140" height="25" fill="none" stroke="#eaeaea"/><rect x="1640" y="742" width="260" height="25" fill="none" stroke="#eaeaea"/>
+<text x="1508" y="759" class="b">Component</text>
+<text x="1648" y="759" class="b">Technology</text>
+<rect x="1500" y="767" width="140" height="25" fill="none" stroke="#eaeaea"/><rect x="1640" y="767" width="260" height="25" fill="none" stroke="#eaeaea"/>
+<text x="1508" y="784">App</text>
+<text x="1648" y="784">Rust · Tauri 2</text>
+<rect x="1500" y="792" width="140" height="25" fill="none" stroke="#eaeaea"/><rect x="1640" y="792" width="260" height="25" fill="none" stroke="#eaeaea"/>
+<text x="1508" y="809">Pages</text>
+<text x="1648" y="809">WebView2 · plain JavaScript</text>
+<rect x="1500" y="817" width="140" height="25" fill="none" stroke="#eaeaea"/><rect x="1640" y="817" width="260" height="25" fill="none" stroke="#eaeaea"/>
+<text x="1508" y="834">Speech</text>
+<text x="1648" y="834">sherpa-onnx · onnxruntime</text>
+<rect x="1500" y="842" width="140" height="25" fill="none" stroke="#eaeaea"/><rect x="1640" y="842" width="260" height="25" fill="none" stroke="#eaeaea"/>
+<text x="1508" y="859">Sound</text>
+<text x="1648" y="859">WASAPI loopback</text>
+<rect x="1500" y="867" width="140" height="25" fill="none" stroke="#eaeaea"/><rect x="1640" y="867" width="260" height="25" fill="none" stroke="#eaeaea"/>
+<text x="1508" y="884">Key</text>
+<text x="1648" y="884">encrypted by Windows</text>
+<rect x="1500" y="892" width="140" height="25" fill="none" stroke="#eaeaea"/><rect x="1640" y="892" width="260" height="25" fill="none" stroke="#eaeaea"/>
+<text x="1508" y="909">Hidden by</text>
+<text x="1648" y="909">WDA_EXCLUDEFROMCAPTURE</text>
+<rect x="1500" y="917" width="140" height="25" fill="none" stroke="#eaeaea"/><rect x="1640" y="917" width="260" height="25" fill="none" stroke="#eaeaea"/>
+<text x="1508" y="934">Windows</text>
+<text x="1648" y="934">11 (10 is untried)</text>
+</svg>

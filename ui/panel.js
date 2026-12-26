@@ -30,6 +30,38 @@
 // { state: "listen",  apps: [{ id, name, state }], chosen }  the list to choose from. state: "playing", "quiet" or "closed".
 //                                                         chosen: an id, or null for everything
 // { state: "keys",    keys: [{ does, keys, taken }] }     shortcuts. taken: true if another app has it
+//
+// New, some of it for later versions. A field that is left out leaves its row out, so each version can bring its own part.
+// files, new:  call: { app, screen, minutes, record }     how this call is set, one line with "Change". It replaces "app", with the same meaning.
+//                                                         screen: a name, or "Follow me". Left out: there is only one screen
+//                                                         minutes: 0 for no end, 30, 45 or 60. record: true or false
+//              open: { id, begun }                        a call that Cue can go on with: after a restart, and for 10 minutes after End the call
+// { state: "call",    app, screen, minutes, record, trouble }  the page "This call", the same four fields.
+//                                                         trouble: null, "nomic" (there is none), "blocked" (Windows doesn't allow it) or "disk" (under 2 GB free, record is false then)
+// { state: "screens", screens: [{ id, name, main, size, gone }], chosen }  from left to right. name: different for each one, the app numbers equal ones.
+//                                                         size: "1920 × 1080". gone: it was chosen and isn't connected. Before any choice the main screen is the chosen one. chosen: an id, or "follow". The page adds Follow me if there are two or more
+// { state: "time",    left, of }                          left: 5, or 0 for "30 minutes are over". of: the planned minutes
+// { state: "record",  what }                              one line: "on", "alone" (on, without the microphone), "off", "disk" (stopped, the disk is nearly full) or "lost" (stopped, it couldn't be written)
+// { state: "sample" }                                     "This is the size", for 3 seconds after a choice in the menu, only if nothing is on the panel
+// { state: "notes",   id, begun, minutes, only, from, busy, silent, problem, again, asked, check, promised, next, sound, past }
+//                                                         begun: local time as "2026-12-26 14:02", everywhere. The page writes "Today, 14:02"
+//                                                         only: true if only the other side was heard. from: "14:31" if Cue was restarted, the notes begin there
+//                                                         busy: true while promised and next are still being made. silent: true if nothing was heard. problem: a text, why promised and next are missing.
+//                                                         again: true if trying again can work. asked and check are there at once, also while busy and with a problem
+//                                                         asked: [{ at, text, quote, shown, source }], check, next: [{ at, text, quote }], promised: [{ at, text, quote, who, by }]
+//                                                         shown: what the panel said. who: "you" or "them". by: "by Friday", or empty. at: "14:05"
+//                                                         said: true on an item whose text is what was really said, it gets quotation marks. quote can be left out
+//                                                         earlier: [{ at, quote }] on a promise that replaced an older one
+//                                                         sound: null, or { bytes, days, keep }, days: until it is deleted. past: true if it was opened from Past calls
+// { state: "past",    calls: [{ id, begun, minutes, size, recorded, keep, notes }] }  the newest first. size: in bytes, all of it. notes: false if there are none
+//
+// Buttons, new: "call" (open This call), "screens" (open that list), "screen" (an id, or "follow"), "length" ("0", "30", "45", "60"), "record" ("on", "off"),
+// "goon" (with the id), "past" (open Past calls), "notes" (an id, open its notes), "remake", "copy", "play", "keep", "delete" (each with an id), "done" (from the notes to the files).
+// "delete" comes after the second press only, the page asks for that itself. "back" goes to where the list or page was opened from.
+// Any view can have moved, if the panel comes from another screen with it: a number that counts up. Then it is there at once, and nothing of the old one is left.
+// "size" brings the number of the last move that is drawn, so the app knows when the old text is gone.
+// The event "scale" brings "small", "medium" or "large". What is being read keeps its size, the page takes the new one with the next view.
+//
 // The event "solid" brings a number from 0 to 1: how much the panel hides of what is behind it.
 // The event "place" brings { side, room }: "middle", "left" or "right" of another app's sharing bar, or "below" it. room is the free
 // width there, or null. Beside a bar the edge next to it never moves, and a long line wraps. Setup and shortcuts can be drawn there too.
@@ -44,18 +76,24 @@ const SETTLE = 480; // ms until a change of size has finished
 const panel = document.getElementById("panel");
 const inside = panel.appendChild(document.createElement("div")); // cuts the text off at the panel's edge while it grows
 inside.className = "in";
+let seen = 0; // the last move that is drawn
 let shown = "", layer = null, tell = () => {}, line = "", also = "", last = null, open = [0, 0], timer = 0; // open: the size the window has now
+
+/** Set up before or after a call. They change in place, and a new size counts at once. */
+const CALM = ["files", "key", "facts", "call", "listen", "screens", "notes", "past"];
+let size = "small"; // for the next view. What is being read keeps its own
 
 export function show(view) {
   last = view;
-  const { at = 0, said = 0, ...same } = view, second = view.also?.line ?? "";
+  const { at = 0, said = 0, moved = 0, ...same } = view, second = view.also?.line ?? "";
   const key = JSON.stringify(same);
   let old = null;
   // The setup screens, and an answer that only gets a note, change in place. What is being read doesn't fade.
-  const still = panel.dataset.state === view.state && (["files", "key", "facts", "listen"].includes(view.state) || (view.state === "answer" && view.line === line && second === also));
+  const still = panel.dataset.state === view.state && (CALM.includes(view.state) || (view.state === "answer" && view.line === line && second === also));
   if (key !== shown) {
     old = layer;
     layer = draw(view);
+    layer.dataset.size = still && !CALM.includes(view.state) ? old.dataset.size : size;
     layer.classList.add("layer");
     if (!still) layer.classList.add("new");
     inside.append(layer);
@@ -70,6 +108,7 @@ export function show(view) {
   panel.dataset.state = view.state;
   panel.dataset.one = layer.classList.contains("one") ? "yes" : "no"; // shortcuts keep their list, even over full screen
   update(layer, { ...view, at, said });
+  if (moved) { seen = moved; inside.querySelectorAll(".old").forEach((x) => x.remove()); old?.remove(); old = null; layer.classList.remove("new"); panel.style.transition = "none"; open = [0, 0]; }
   const text = spoken(layer, view), out = document.getElementById("said");
   if (out.textContent !== text) out.textContent = text;
   const next = box(panel, layer, view);
@@ -84,13 +123,14 @@ export function show(view) {
 
   // The window is as big as the panel and never bigger, so it covers nothing else.
   // It grows before the panel does and shrinks after.
+  if (moved) { panel.offsetWidth; panel.style.transition = ""; }
   clearTimeout(timer);
   open = [Math.max(open[0], next[0]), Math.max(open[1], next[1])];
   send();
   timer = setTimeout(() => { open = next; send(); }, SETTLE);
 }
 
-const send = () => tell(...open, panel.dataset.side);
+const send = () => tell(...open, panel.dataset.side, seen);
 export const onSize = (to) => { tell = to; };
 
 /** Another place on the screen. What is up is drawn again for it at once, at its final size: the window moves when it hears of the new side. */
@@ -98,6 +138,16 @@ export function place({ side, room }) {
   panel.dataset.side = side;
   if (room == null) panel.style.removeProperty("--room");
   else panel.style.setProperty("--room", `${room}px`);
+  again();
+}
+/** How big everything is, from the next view on. */
+export function scale(to) {
+  size = to;
+  if (!last || ![...CALM, "rest", "sample"].includes(last.state)) return;
+  layer.dataset.size = to;
+  again();
+}
+function again() {
   if (!last) return;
   open = [0, 0];
   panel.style.transition = "none";
@@ -108,30 +158,41 @@ export function place({ side, room }) {
 let wide = innerWidth;
 addEventListener("resize", () => { if (last && wide !== (wide = innerWidth)) show(last); }); // its edges sit on whole pixels again
 
-window.cue = { show, onSize, place };
+window.cue = { show, onSize, place, scale };
 
 // In the app, views arrive as events. In a plain browser the page can be tried with cue.show({ ... }).
 const app = window.__TAURI__;
 if (app) {
-  onSize((w, h, side) => app.core.invoke("size", { w, h, side }));
+  onSize((w, h, side, moved) => app.core.invoke("size", { w, h, side, moved }));
   await app.event.listen("view", (e) => show(e.payload));
   await app.event.listen("place", (e) => place(e.payload));
+  await app.event.listen("scale", (e) => scale(e.payload));
   await app.event.listen("solid", (e) => panel.style.setProperty("--solid", e.payload));
 }
 
 // Buttons: "key" (with the key), "add", "remove" (with a file name), "pick" (with a fact id), "compare" (try again), "start",
-// "facts" (with a file name, opens its facts), "listen" (open the list of apps), "app" (with its id, or empty for everything), "back" (from either).
+// "facts" (with a file name, opens its facts), "listen" (open the list of apps), "app" (with its id, or empty for everything), "screens" (open the list of monitors),
+// "screen" (with its id), "back" (from any list).
 panel.addEventListener("click", (e) => {
   const b = e.target.closest("[data-act]");
   if (!b || b.disabled || e.detail > 1) return; // a double click counts once, or it would also press what comes next
   const input = b.parentElement.querySelector("input");
+  if (b.dataset.act === "delete" && !b.dataset.sure) { // the first press only asks
+    b.dataset.sure = "yes";
+    b.textContent = "Press again to delete";
+    const no = () => { delete b.dataset.sure; b.textContent = "Delete"; };
+    b.addEventListener("blur", no, { once: true });
+    b.parentElement.addEventListener("mouseleave", no, { once: true });
+    return;
+  }
+  if (b.dataset.act === "copy") { b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 2000); }
   app?.core.invoke("act", { name: b.dataset.act, value: b.dataset.value ?? input?.value ?? "" });
   if (input) input.value = "";
 });
 panel.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && e.repeat) return e.preventDefault(); // a key held down presses once
   if (e.key === "Enter" && e.target.matches("input")) e.target.parentElement.querySelector("button")?.click();
-  if (e.key === "Escape" && !e.target.value) panel.querySelector(".facts:not(.old) [data-act=back]")?.click(); // with a word in the box, Escape clears that first
+  if (e.key === "Escape" && !e.target.value) panel.querySelector(".layer:not(.old):not(.files) [data-act=back]")?.click(); // with a word in the box, Escape clears that first
 });
 
 // The window is sized from the text, so the text must already be in its own font.

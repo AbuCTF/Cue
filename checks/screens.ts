@@ -19,7 +19,7 @@ async function connect(page: string) {
 }
 const menu = await connect("menu.html"), panel = await connect("panel.html");
 const pid = Number(readFileSync(process.argv[3]!, "utf8"));
-// Cue's own two windows that are visible now. The menu is the one that is 268 wide, before scaling.
+// Cue's own two windows that are visible now. The menu is the one that is 218, 235 or 268 wide, by its size and before scaling.
 let front = 0, exposedLooks = 0;
 function look() {
   const seen = { panel: false, menu: false };
@@ -34,7 +34,7 @@ function look() {
     if (h === u.GetForegroundWindow()) front++;
     u.GetWindowRect(h, ptr(rect));
     const [w, high] = [rect[2]! - rect[0]!, rect[3]! - rect[1]!];
-    if (w >= 268 && w <= 672 && high > 300) seen.menu = true; else seen.panel = true;
+    if (w >= 218 && w <= 672 && high > 300) seen.menu = true; else seen.panel = true;
     return true;
   }, { args: ["u64", "i64"], returns: "bool" });
   u.EnumWindows(each.ptr, 0); each.close();
